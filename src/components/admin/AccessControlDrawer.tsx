@@ -16,6 +16,7 @@ import {
 import { useAtlasStore } from '@/store'
 import { atlasApi } from '@/lib/atlasApi'
 import { cn } from '@/lib/format'
+import { getDisplayRank, getDisplayRole } from '@/lib/featureTier'
 import {
   ALL_ATLAS_PERMISSIONS,
   type AdminUserItem,
@@ -243,17 +244,17 @@ export function AccessControlDrawer({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-2xl">
         <SheetHeader className="border-b border-border px-4 py-3.5 pr-12">
-          <div className="flex items-center justify-between gap-2">
-            <div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0 flex-1">
               <SheetTitle className="flex items-center gap-2 text-sm font-semibold">
-                <Shield className="h-4 w-4 text-brand-text" />
+                <Shield className="h-4 w-4 shrink-0 text-brand-text" />
                 <span>Access Control &amp; Team Roles</span>
               </SheetTitle>
-              <SheetDescription className="text-xs">
-                Manage Sarv Biolabs user accounts, hierarchy status, and granular permissions.
+              <SheetDescription className="mt-0.5 text-xs">
+                Manage Sarv Biolabs accounts, roles, and granular permissions.
               </SheetDescription>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1.5">
               <Button
                 variant="ghost"
                 size="icon-sm"
@@ -426,15 +427,18 @@ export function AccessControlDrawer({
                             )}
                             <Badge
                               variant="secondary"
-                              className={cn('px-1.5 text-[10px] font-semibold', roleBadgeClass(item.role))}
+                              className={cn(
+                                'px-1.5 text-[10px] font-semibold',
+                                roleBadgeClass(getDisplayRole(item.role)),
+                              )}
                             >
-                              {item.role}
+                              {getDisplayRole(item.role)}
                             </Badge>
                             <Badge
                               variant="outline"
                               className="px-1.5 text-[10px] text-ink-muted tabular-nums"
                             >
-                              Rank {item.hierarchyRank}
+                              Rank {getDisplayRank(item.role, item.hierarchyRank)}
                             </Badge>
                             {!editable && (
                               <Badge
@@ -481,10 +485,10 @@ export function AccessControlDrawer({
                                 'flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11px]',
                                 editable && item.role !== 'SUPER_ADMIN'
                                   ? 'cursor-pointer border-border/80 bg-surface-subtle/35 hover:bg-surface-subtle/70'
-                                  : 'cursor-not-allowed border-border/50 bg-surface-subtle/20 opacity-75',
+                                  : 'cursor-not-allowed border-border/50 bg-surface-subtle/25',
                               )}
                             >
-                              <span className="truncate font-medium text-ink" title={perm.description}>
+                              <span className="leading-tight font-medium text-ink" title={perm.description}>
                                 {perm.label}
                               </span>
                               <Switch

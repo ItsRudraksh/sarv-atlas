@@ -32,6 +32,7 @@ import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts'
 import { cn } from '@/lib/format'
 import {
   DEFAULT_FEATURE_TIER,
+  getDisplayRole,
   getFeatureFlags,
   isAdminRole,
   isSuperAdmin,
@@ -155,8 +156,8 @@ export function AppShell() {
     <div className="flex min-h-dvh w-full flex-col bg-bg text-ink">
       <header className="sticky top-0 z-30 border-b border-border bg-surface/95 backdrop-blur-xs">
         <div className="mx-auto flex h-12 max-w-[1600px] items-center justify-between gap-2 px-3 sm:px-4 xl:h-14 xl:px-5">
-          {/* Left: Brand + Inline XL Navigation */}
-          <div className="flex min-w-0 shrink-0 items-center gap-2.5 2xl:gap-4">
+          {/* Left: Brand + Inline 2XL Navigation */}
+          <div className="flex min-w-0 items-center gap-2.5 2xl:gap-3">
             <button
               type="button"
               onClick={() => setView('directory')}
@@ -174,7 +175,7 @@ export function AppShell() {
               )}
             </button>
 
-            <nav aria-label="Primary views" className="hidden items-center gap-0.5 xl:flex">
+            <nav aria-label="Primary views" className="hidden items-center gap-0.5 2xl:flex">
               {visibleNavItems.map(({ id, label, icon: Icon }) => {
                 const active = view === id
                 return (
@@ -342,7 +343,7 @@ export function AppShell() {
             )}
 
             {/* Desktop xl+ Theme & Workspace Overflow */}
-            <div className="hidden shrink-0 items-center gap-0.5 xl:flex">
+            <div className="hidden shrink-0 items-center gap-0.5 md:flex">
               {flags.themeToggle && (
                 <Tooltip>
                   <TooltipTrigger
@@ -407,17 +408,17 @@ export function AppShell() {
                   }
                 >
                   <UserIcon className="h-3.5 w-3.5 shrink-0 text-brand-text" />
-                  <span className="hidden max-w-[120px] truncate font-medium sm:inline">
+                  <span className="hidden max-w-[130px] truncate font-medium sm:inline">
                     {user.displayName}
                   </span>
                   <Badge
                     variant="secondary"
                     className={cn(
-                      'hidden px-1.5 py-0 text-[9px] font-semibold lg:inline-flex',
-                      roleBadgeClass(user.role),
+                      'hidden px-1.5 py-0 text-[9px] font-semibold 2xl:inline-flex',
+                      roleBadgeClass(getDisplayRole(user.role)),
                     )}
                   >
-                    {user.role.replace('_', ' ')}
+                    {getDisplayRole(user.role).replace('_', ' ')}
                   </Badge>
                   <ChevronDown className="h-3 w-3 shrink-0 text-ink-muted" />
                 </DropdownMenuTrigger>
@@ -457,7 +458,7 @@ export function AppShell() {
                   </DropdownMenuGroup>
 
                   {/* Compact mobile/tablet actions inside account menu on <xl */}
-                  <div className="xl:hidden">
+                  <div className="md:hidden">
                     <DropdownMenuSeparator />
                     <DropdownMenuGroup>
                       {flags.upload && (
@@ -522,7 +523,7 @@ export function AppShell() {
         </div>
 
         {/* Row 2 for md..xl (768px - 1279px) */}
-        <div className="hidden border-t border-border bg-surface-subtle/40 md:block xl:hidden">
+        <div className="hidden border-t border-border bg-surface-subtle/40 md:block 2xl:hidden">
           <nav
             aria-label="Primary views"
             className="mx-auto flex h-10 max-w-[1600px] items-center justify-between gap-1 px-4"

@@ -2,8 +2,8 @@
 # ==============================================================================
 # Atlas Platform V4 (Full-Stack VPS Edition) — Zero-Docker Ubuntu 22.04 Installer
 # Installs OpenJDK 21, PostgreSQL 16 (127.0.0.1:5432), Node 22, Maven,
-# builds backend JAR + React 19 SPA, configures systemd, detects Nginx vs Caddy
-# (adding ONLY atlas.sarvbiolabs.com without touching welcome.sarvbiolabs.com),
+# builds backend JAR + React 19 SPA, configures systemd on 127.0.0.1:8090,
+# prefers Caddy (auto-HTTPS, coexisting with welcome.sarvbiolabs.com),
 # hardens UFW, and installs nightly backups.
 # ==============================================================================
 set -euo pipefail
@@ -18,10 +18,12 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 INSTALL_DIR="/opt/atlas"
 DATA_DIR="/var/lib/atlas"
 ENV_FILE="/etc/atlas/bootstrap.env"
+API_PORT="8090"
 
 echo "=================================================================="
 echo "  Atlas Platform V4 — Zero-Docker Ubuntu 22.04 Native Installer"
 echo "  Source: ${REPO_ROOT}"
+echo "  API Bind: 127.0.0.1:${API_PORT}"
 echo "=================================================================="
 
 # ------------------------------------------------------------------------------
@@ -61,7 +63,7 @@ if ! id -u atlas >/dev/null 2>&1; then
   useradd --system --home-dir "${INSTALL_DIR}" --shell /usr/sbin/nologin atlas
 fi
 
-install -d -o atlas -g atlas -m 0750 "${INSTALL_DIR}"
+install -d -o atlas -g atlas -m 0755 "${INSTALL_DIR}"
 install -d -o atlas -g atlas -m 0750 "${DATA_DIR}" "${DATA_DIR}/parquet" "${DATA_DIR}/uploads" "${DATA_DIR}/backups" "${DATA_DIR}/tmp"
 install -d -o root -g atlas -m 0750 /etc/atlas
 
@@ -93,9 +95,12 @@ if [[ ! -f "${ENV_FILE}" ]]; then
     fi
   }
 
-  prompt_secret ATLAS_BOOTSTRAP_SUPERADMIN_PASSWORD "Rudraksh Kapoor (SUPER_ADMIN)"
-  prompt_secret ATLAS_BOOTSTRAP_ADMIN_PASSWORD "Gautam (ADMIN)"
-  prompt_secret ATLAS_BOOTSTRAP_SUBADMIN_PASSWORD "Abhishek (SUB_ADMIN)"
+  prompt_secret ATLAS_RUDRAKSH_PASSWORD "Rudraksh Kapoor"
+  prompt_secret ATLAS_GAUTAM_PASSWORD "Gautam Sir"
+  prompt_secret ATLAS_ABHISHEK_PASSWORD "Abhishek Sir"
+
+  # Escape single quotes safely for single-quoted env values
+  sq() { printf '%s' "$1" | sed "s/'/'\\\\''/g"; }
 
   cat > "${ENV_FILE}" <<EOF
 # Atlas Platform V4 — Production Environment & Bootstrap Credentials
@@ -104,21 +109,22 @@ ATLAS_DB_HOST=127.0.0.1
 ATLAS_DB_PORT=5432
 ATLAS_DB_NAME=atlas
 ATLAS_DB_USER=atlas
-ATLAS_DB_PASSWORD=${ATLAS_DB_PASSWORD}
-SPRING_DATASOURCE_URL=jdbc:postgresql://127.0.0.1:5432/atlas
+ATLAS_DB_PASSWORD='$(sq "${ATLAS_DB_PASSWORD}")'
+SPRING_DATASOURCE_URL='jdbc:postgresql://127.0.0.1:5432/atlas'
 SPRING_DATASOURCE_USERNAME=atlas
-SPRING_DATASOURCE_PASSWORD=${ATLAS_DB_PASSWORD}
+SPRING_DATASOURCE_PASSWORD='$(sq "${ATLAS_DB_PASSWORD}")'
 
+ATLAS_STORAGE_DIR=/var/lib/atlas
 ATLAS_DATA_DIR=/var/lib/atlas
 ATLAS_PARQUET_DIR=/var/lib/atlas/parquet
 ATLAS_UPLOAD_DIR=/var/lib/atlas/uploads
-ATLAS_SESSION_SECRET=${ATLAS_SESSION_SECRET}
+ATLAS_SESSION_SECRET='$(sq "${ATLAS_SESSION_SECRET}")'
 ATLAS_ALLOWED_ORIGIN=https://atlas.sarvbiolabs.com
 
-# First-run bootstrap passwords (used only if user does not already exist in PostgreSQL)
-ATLAS_BOOTSTRAP_SUPERADMIN_PASSWORD=${ATLAS_BOOTSTRAP_SUPERADMIN_PASSWORD}
-ATLAS_BOOTSTRAP_ADMIN_PASSWORD=${ATLAS_BOOTSTRAP_ADMIN_PASSWORD}
-ATLAS_BOOTSTRAP_SUBADMIN_PASSWORD=${ATLAS_BOOTSTRAP_SUBADMIN_PASSWORD}
+# First-run bootstrap passwords (Argon2id-hashed into PostgreSQL on first boot)
+ATLAS_RUDRAKSH_PASSWORD='$(sq "${ATLAS_RUDRAKSH_PASSWORD}")'
+ATLAS_GAUTAM_PASSWORD='$(sq "${ATLAS_GAUTAM_PASSWORD}")'
+ATLAS_ABHISHEK_PASSWORD='$(sq "${ATLAS_ABHISHEK_PASSWORD}")'
 EOF
 
   chown atlas:atlas "${ENV_FILE}"
@@ -179,31 +185,29 @@ install -o atlas -g atlas -m 0750 "${JAR_PATH}" "${INSTALL_DIR}/atlas-backend.ja
   npm run build
 )
 
-rm -rf "${INSTALL_DIR}/dist"
-cp -a "${REPO_ROOT}/dist" "${INSTALL_DIR}/dist"
+# Guard against deleting dist when REPO_ROOT is already /opt/atlas
+if [[ "$(realpath "${REPO_ROOT}")" != "$(realpath "${INSTALL_DIR}")" ]]; then
+  rm -rf "${INSTALL_DIR}/dist"
+  cp -a "${REPO_ROOT}/dist" "${INSTALL_DIR}/dist"
+fi
 chown -R atlas:atlas "${INSTALL_DIR}/dist"
+chmod o+rx "${INSTALL_DIR}"
+chmod -R a+rX "${INSTALL_DIR}/dist"
 
 # ------------------------------------------------------------------------------
-# 6. Install systemd service
+# 6. Install systemd service (127.0.0.1:8090)
 # ------------------------------------------------------------------------------
-echo "[6/8] Installing and starting atlas-api.service..."
+echo "[6/8] Installing and starting atlas-api.service on 127.0.0.1:${API_PORT}..."
 install -m 0644 "${SCRIPT_DIR}/atlas-api.service" /etc/systemd/system/atlas-api.service
 systemctl daemon-reload
 systemctl enable --now atlas-api.service
 systemctl restart atlas-api.service
 
 # ------------------------------------------------------------------------------
-# 7. Detect Nginx vs Caddy serving welcome.sarvbiolabs.com & add ONLY atlas vhost
+# 7. Configure reverse proxy (Caddy-first, coexisting with welcome.sarvbiolabs.com)
 # ------------------------------------------------------------------------------
-echo "[7/8] Detecting active reverse proxy on ports 80/443..."
-if systemctl is-active --quiet nginx || [[ -d /etc/nginx/sites-available ]]; then
-  echo "  -> Detected Nginx. Installing ONLY /etc/nginx/sites-available/atlas.sarvbiolabs.com..."
-  install -m 0644 "${SCRIPT_DIR}/nginx-atlas.sarvbiolabs.com.conf" /etc/nginx/sites-available/atlas.sarvbiolabs.com
-  ln -sfn /etc/nginx/sites-available/atlas.sarvbiolabs.com /etc/nginx/sites-enabled/atlas.sarvbiolabs.com
-  nginx -t
-  systemctl reload nginx
-  echo "  -> Nginx reloaded. Run: sudo certbot --nginx -d atlas.sarvbiolabs.com"
-elif systemctl is-active --quiet caddy || [[ -d /etc/caddy ]]; then
+echo "[7/8] Configuring reverse proxy for atlas.sarvbiolabs.com..."
+if systemctl is-active --quiet caddy || [[ -d /etc/caddy ]]; then
   echo "  -> Detected Caddy. Installing ONLY /etc/caddy/conf.d/atlas.sarvbiolabs.com.caddy..."
   install -d -m 0755 /etc/caddy/conf.d
   install -m 0644 "${SCRIPT_DIR}/Caddyfile.atlas.sarvbiolabs.com" /etc/caddy/conf.d/atlas.sarvbiolabs.com.caddy
@@ -213,14 +217,28 @@ elif systemctl is-active --quiet caddy || [[ -d /etc/caddy ]]; then
   caddy validate --config /etc/caddy/Caddyfile
   systemctl reload caddy
   echo "  -> Caddy reloaded with automatic HTTPS for atlas.sarvbiolabs.com."
-else
-  echo "  -> Neither Nginx nor Caddy detected. Installing Nginx for atlas.sarvbiolabs.com..."
-  apt-get install -y -qq nginx certbot python3-certbot-nginx
+elif systemctl is-active --quiet nginx || [[ -d /etc/nginx/sites-available ]]; then
+  echo "  -> Detected Nginx. Installing ONLY /etc/nginx/sites-available/atlas.sarvbiolabs.com..."
   install -m 0644 "${SCRIPT_DIR}/nginx-atlas.sarvbiolabs.com.conf" /etc/nginx/sites-available/atlas.sarvbiolabs.com
   ln -sfn /etc/nginx/sites-available/atlas.sarvbiolabs.com /etc/nginx/sites-enabled/atlas.sarvbiolabs.com
   nginx -t
-  systemctl enable --now nginx
-  echo "  -> Nginx installed. Run: sudo certbot --nginx -d atlas.sarvbiolabs.com"
+  systemctl reload nginx
+  echo "  -> Nginx reloaded. Run: sudo certbot --nginx -d atlas.sarvbiolabs.com"
+else
+  echo "  -> No reverse proxy detected. Installing Caddy (automatic HTTPS)..."
+  apt-get install -y -qq debian-keyring debian-archive-keyring apt-transport-https
+  curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+  curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' > /etc/apt/sources.list.d/caddy-stable.list
+  apt-get update -qq
+  apt-get install -y -qq caddy
+  install -d -m 0755 /etc/caddy/conf.d
+  install -m 0644 "${SCRIPT_DIR}/Caddyfile.atlas.sarvbiolabs.com" /etc/caddy/conf.d/atlas.sarvbiolabs.com.caddy
+  if [[ -f /etc/caddy/Caddyfile ]] && ! grep -q 'import /etc/caddy/conf.d/\*.caddy' /etc/caddy/Caddyfile; then
+    printf '\nimport /etc/caddy/conf.d/*.caddy\n' >> /etc/caddy/Caddyfile
+  fi
+  caddy validate --config /etc/caddy/Caddyfile
+  systemctl enable --now caddy
+  echo "  -> Caddy installed and serving https://atlas.sarvbiolabs.com."
 fi
 
 # ------------------------------------------------------------------------------
@@ -230,7 +248,7 @@ echo "[8/8] Hardening UFW and scheduling nightly backup cron..."
 ufw allow 22/tcp comment 'SSH' >/dev/null 2>&1 || true
 ufw allow 80/tcp comment 'HTTP' >/dev/null 2>&1 || true
 ufw allow 443/tcp comment 'HTTPS' >/dev/null 2>&1 || true
-ufw deny 8080/tcp comment 'Block direct Atlas API access' >/dev/null 2>&1 || true
+ufw deny 8090/tcp comment 'Block direct Atlas API access' >/dev/null 2>&1 || true
 ufw deny 5432/tcp comment 'Block direct PostgreSQL access' >/dev/null 2>&1 || true
 if ! ufw status | grep -q "Status: active"; then
   ufw --force enable
@@ -247,6 +265,6 @@ echo "=================================================================="
 echo "  Atlas Platform V4 installation complete!"
 echo "  - API status:  systemctl status atlas-api.service"
 echo "  - API logs:    journalctl -u atlas-api.service -f"
-echo "  - Health:      curl -fsS http://127.0.0.1:8080/api/v1/auth/me"
+echo "  - Health:      curl -fsS http://127.0.0.1:${API_PORT}/api/v1/auth/me"
 echo "  - Credentials: ${ENV_FILE} (root/atlas 0600)"
 echo "=================================================================="

@@ -121,7 +121,7 @@ export function FeatureGatesDrawer({
           <SheetTitle className="flex items-center gap-2 text-sm font-semibold">
             <Layers className="h-4 w-4 text-brand-text" />
             <span>Platform Feature Gates</span>
-            <Badge className="bg-brand text-[10px] text-white">SUPER_ADMIN</Badge>
+            <Badge variant="secondary" className="bg-brand-soft text-[10px] text-brand-text border border-brand/25">ADMIN</Badge>
           </SheetTitle>
           <SheetDescription className="text-xs">
             Configure platform-wide release tier (V0–V4) and module switches for all Atlas users.

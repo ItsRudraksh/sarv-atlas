@@ -687,7 +687,8 @@ public class WorkbookIngestService {
     private void convertCsvToParquet(Path csvPath, Path parquetPath) throws Exception {
         String csvSqlPath = escapeSqlPath(csvPath);
         String parquetSqlPath = escapeSqlPath(parquetPath);
-        String sql = "COPY (SELECT * FROM read_csv('" + csvSqlPath + "', header=true, columns="
+        String sql = "COPY (SELECT * FROM read_csv('" + csvSqlPath
+                + "', auto_detect=false, header=true, delim=',', quote='\"', escape='\"', new_line='\\n', columns="
                 + DUCKDB_CSV_COLUMNS + ", nullstr='', strict_mode=false, ignore_errors=false)) TO '"
                 + parquetSqlPath + "' (FORMAT PARQUET, COMPRESSION ZSTD)";
 

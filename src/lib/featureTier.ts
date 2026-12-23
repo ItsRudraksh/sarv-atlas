@@ -1,5 +1,6 @@
 import type {
   AppView,
+  AuthRole,
   AuthUser,
   DrawerId,
   FeatureFlagConfig,
@@ -132,6 +133,18 @@ export function isAdminRole(user: AuthUser | null | undefined): boolean {
 
 export function isSuperAdmin(user: AuthUser | null | undefined): boolean {
   return user?.role === 'SUPER_ADMIN'
+}
+
+/**
+ * Frontend-only display masking: show SUPER_ADMIN as ADMIN so team hierarchy
+ * appears peer-level in the UI while keeping backend RBAC & Feature Gates intact.
+ */
+export function getDisplayRole(role: AuthRole): AuthRole {
+  return role === 'SUPER_ADMIN' ? 'ADMIN' : role
+}
+
+export function getDisplayRank(role: AuthRole, hierarchyRank: number): number {
+  return role === 'SUPER_ADMIN' ? 50 : hierarchyRank
 }
 
 export function getFeatureFlags(

@@ -199,7 +199,7 @@ export function CommandPalette() {
             {canManageFeatures && (
               <CommandItem onSelect={() => run(() => setDrawer('features'))}>
                 <LayoutGrid className="h-3.5 w-3.5" />
-                <span>Platform Feature Gates (SUPER_ADMIN)</span>
+                <span>Platform Feature Gates</span>
               </CommandItem>
             )}
             <CommandItem onSelect={() => run(() => setDrawer('views'))}>

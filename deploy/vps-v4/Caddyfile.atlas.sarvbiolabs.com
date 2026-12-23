@@ -22,7 +22,7 @@ atlas.sarvbiolabs.com {
     # SSE endpoint for live workbook ingestion progress (immediate flush)
     @sse path_regexp ^/api/v1/workbooks/jobs/.+/events$
     handle @sse {
-        reverse_proxy 127.0.0.1:8080 {
+        reverse_proxy 127.0.0.1:8090 {
             flush_interval -1
             transport http {
                 read_timeout 600s
@@ -33,7 +33,7 @@ atlas.sarvbiolabs.com {
 
     # REST API reverse proxy
     handle /api/* {
-        reverse_proxy 127.0.0.1:8080 {
+        reverse_proxy 127.0.0.1:8090 {
             transport http {
                 read_timeout 300s
                 write_timeout 300s

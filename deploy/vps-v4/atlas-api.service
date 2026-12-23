@@ -18,7 +18,7 @@ ExecStart=/usr/bin/java \
   -jar /opt/atlas/atlas-backend.jar \
   --spring.profiles.active=prod \
   --server.address=127.0.0.1 \
-  --server.port=8080
+  --server.port=8090
 
 Restart=on-failure
 RestartSec=5
