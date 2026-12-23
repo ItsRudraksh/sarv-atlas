@@ -167,7 +167,7 @@ function buildBannerTable(
                 spacing: { after: 60 },
                 children: [
                   new TextRun({
-                    text: 'ATLAS PLATFORM V3  |  SARV BIOLABS PRIVATE LIMITED',
+                    text: 'SARVATLAS  |  SARV BIOLABS PRIVATE LIMITED',
                     bold: true,
                     size: 17,
                     color: 'CBD5E1',
@@ -414,7 +414,7 @@ export async function buildWordReport(input: WordReportInput): Promise<Blob> {
   ]
 
   const doc = new Document({
-    creator: 'Atlas Platform V3 — Sarv Biolabs Private Limited',
+    creator: 'SarvAtlas — Sarv Biolabs Private Limited',
     title,
     description: subtitle,
     sections: [
@@ -431,7 +431,7 @@ export async function buildWordReport(input: WordReportInput): Promise<Blob> {
                 alignment: AlignmentType.RIGHT,
                 children: [
                   new TextRun({
-                    text: `Atlas Platform V3 — ${title}`,
+                    text: `SarvAtlas — ${title}`,
                     size: 16,
                     color: SLATE,
                     font: FONT_FAMILY,

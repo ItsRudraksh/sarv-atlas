@@ -124,7 +124,7 @@ export function FeatureGatesDrawer({
             <Badge variant="secondary" className="bg-brand-soft text-[10px] text-brand-text border border-brand/25">ADMIN</Badge>
           </SheetTitle>
           <SheetDescription className="text-xs">
-            Configure platform-wide release tier (V0–V4) and module switches for all Atlas users.
+            Configure platform-wide release tier (V0–V4) and module switches for all SarvAtlas users.
           </SheetDescription>
         </SheetHeader>
 

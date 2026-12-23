@@ -84,7 +84,7 @@ export async function buildExcelReport(input: ExcelReportInput): Promise<Blob> {
   const generatedIso = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC'
 
   const wb = new ExcelJS.Workbook()
-  wb.creator = 'Atlas Platform V3 — Sarv Biolabs Private Limited'
+  wb.creator = 'SarvAtlas — Sarv Biolabs Private Limited'
   wb.created = new Date()
 
   // ============================================================================
@@ -110,7 +110,7 @@ export async function buildExcelReport(input: ExcelReportInput): Promise<Blob> {
 
   summarySheet.mergeCells('A2:C2')
   const metaCell = summarySheet.getCell('A2')
-  metaCell.value = `Atlas Platform V3 — Sarv Biolabs Private Limited | Generated: ${generatedIso}`
+  metaCell.value = `SarvAtlas — Sarv Biolabs Private Limited | Generated: ${generatedIso}`
   metaCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: NAVY_ARGB } }
   metaCell.font = { name: 'Calibri', size: 10, color: { argb: 'FFE2E8F0' } }
   metaCell.alignment = { vertical: 'middle', horizontal: 'left' }

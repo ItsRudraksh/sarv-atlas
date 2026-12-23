@@ -1,4 +1,4 @@
-name: Verify & Deploy Atlas to VPS
+name: Verify & Deploy SarvAtlas to VPS
 
 on:
   push:
@@ -50,5 +50,5 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: [self-hosted, atlas-vps]
     steps:
-      - name: Pull main, rebuild JAR + dist & restart Atlas API
+      - name: Pull main, rebuild JAR + dist & restart SarvAtlas API
         run: sudo /usr/bin/bash /opt/atlas/deploy/vps-v4/update-atlas-v4.sh main

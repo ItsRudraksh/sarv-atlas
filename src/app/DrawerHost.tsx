@@ -619,9 +619,9 @@ function ExportDrawer({
   const flags = getFeatureFlags(features, user)
 
   const defaultTitle = React.useMemo(() => {
-    if (query.q.trim()) return `Atlas Brief — ${query.q.trim()}`
-    if (query.countryFilter) return `Atlas Brief — ${query.countryFilter}`
-    return 'Atlas Trade Intelligence Brief'
+    if (query.q.trim()) return `SarvAtlas Brief — ${query.q.trim()}`
+    if (query.countryFilter) return `SarvAtlas Brief — ${query.countryFilter}`
+    return 'SarvAtlas Trade Intelligence Brief'
   }, [query.q, query.countryFilter])
 
   const [reportTitle, setReportTitle] = React.useState('')
@@ -1165,7 +1165,7 @@ function HelpDrawer({
       open={open}
       onOpenChange={onOpenChange}
       title="Shortcuts & Search Guide"
-      description="Keyboard navigation and query syntax for Atlas Workbench."
+      description="Keyboard navigation and query syntax for SarvAtlas."
     >
       <div className="space-y-5 text-xs">
         <div className="space-y-2">

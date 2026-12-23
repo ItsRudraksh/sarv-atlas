@@ -105,7 +105,7 @@ export async function buildPdfReport(input: PdfReportInput): Promise<Blob> {
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(8)
   doc.setTextColor(203, 213, 225)
-  doc.text('ATLAS PLATFORM V3  |  SARV BIOLABS PRIVATE LIMITED', 14, 9)
+  doc.text('SARVATLAS  |  SARV BIOLABS PRIVATE LIMITED', 14, 9)
 
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(16)
@@ -335,7 +335,7 @@ export async function buildPdfReport(input: PdfReportInput): Promise<Blob> {
     doc.setFontSize(7.5)
     doc.setTextColor(...SLATE)
     doc.text(
-      `Atlas Platform V3 — Sarv Biolabs Private Limited | Audit Hash: ${shortHash} | Page ${p} of ${totalPages}`,
+      `SarvAtlas — Sarv Biolabs Private Limited | Audit Hash: ${shortHash} | Page ${p} of ${totalPages}`,
       pageWidth / 2,
       pageHeight - 8,
       { align: 'center' },

@@ -78,11 +78,11 @@ export function LoginGate() {
         <CardHeader className="px-6 sm:px-8">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface-subtle">
-              <img src="/mark.svg" alt="Atlas" className="h-6 w-6" />
+              <img src="/mark.svg" alt="SarvAtlas" className="h-6 w-6" />
             </div>
             <div>
               <CardTitle className="text-base font-semibold tracking-tight text-ink">
-                Atlas Platform
+                SarvAtlas
               </CardTitle>
               <CardDescription className="text-xs text-ink-muted">
                 Sarv Biolabs · Pharmaceutical Trade Intelligence
@@ -95,7 +95,7 @@ export function LoginGate() {
           {isChecking ? (
             <div className="flex flex-col items-center justify-center gap-3 py-10 text-center">
               <Loader2 className="h-5 w-5 animate-spin text-brand-text" />
-              <p className="text-xs text-ink-muted">Verifying your Atlas session…</p>
+              <p className="text-xs text-ink-muted">Verifying your SarvAtlas session…</p>
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
@@ -183,7 +183,7 @@ export function LoginGate() {
                 ) : (
                   <>
                     <LogIn className="h-3.5 w-3.5" />
-                    Sign In to Atlas
+                    Sign In to SarvAtlas
                   </>
                 )}
               </Button>

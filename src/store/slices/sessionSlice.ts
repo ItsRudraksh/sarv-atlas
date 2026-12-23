@@ -179,7 +179,7 @@ export const createSessionSlice: StateCreator<AtlasStore, [], [], SessionSlice> 
       broadcastSessionEvent('UNLOCKED')
     } catch (err) {
       const message =
-        err instanceof Error ? err.message : 'Unable to sign in to Atlas Platform.'
+        err instanceof Error ? err.message : 'Unable to sign in to SarvAtlas.'
       set({ status: 'error', user: null, error: message })
       throw err
     }

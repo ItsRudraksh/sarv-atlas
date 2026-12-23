@@ -164,8 +164,8 @@ export function AppShell() {
               onClick={() => setView('directory')}
               className="flex shrink-0 items-center gap-2 rounded-lg py-1 pr-1 text-left atlas-press cursor-pointer"
             >
-              <img src="/mark.svg" alt="Atlas" className="h-6 w-6 shrink-0" />
-              <span className="text-sm font-semibold tracking-tight text-ink">Atlas</span>
+              <img src="/mark.svg" alt="SarvAtlas" className="h-6 w-6 shrink-0" />
+              <span className="text-sm font-semibold tracking-tight text-ink">SarvAtlas</span>
               {featureTier < DEFAULT_FEATURE_TIER && (
                 <Badge
                   variant="secondary"

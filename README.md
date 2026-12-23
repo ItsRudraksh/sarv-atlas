@@ -1,31 +1,36 @@
-# Atlas Platform V3 — Trade Intelligence, Executive Reporting & Reconciliation Workbench
+# SarvAtlas — Sarv Biolabs Trade Intelligence Platform
 
-A fast, zero-knowledge, browser-native trade intelligence, portfolio cross-sell, competitor benchmarking, and 1-click executive reporting workbench built for **Sarv Biolabs Private Limited**.
+**SarvAtlas** is the internal trade intelligence, portfolio cross-sell, competitor benchmarking, billing reconciliation, and executive reporting platform built for **Sarv Biolabs Private Limited**, hosted at `https://atlas.sarvbiolabs.com`.
 
-## What's New in V3
-- **Impeccable & Emil Kowalski Visual Audit & Polish** (natively installed via `npx impeccable install` & `npx skills add emilkowalski/skills` in `.agents/skills/` + `DESIGN.md`):
-  - **Fixed P0 CSS Token Collision**: Separated dedicated `--color-brand` / `--color-brand-soft` / `--color-brand-text` OKLCH tokens from shadcn's neutral `--accent` hover surface, giving **>7:1 WCAG AAA contrast** on active nav tabs, Library badges, breadcrumbs, and `Drill ->` links in both Light and Dark mode.
-  - **Fixed P0 Responsive Header & Mobile Nav**: Zero overlap across `375px`–`1920px+` (`xl:` single-row header, `md:`–`lg:` 2-tier header + sub-nav strip, `<md` full-bleed `grid-cols-7` bottom bar with zero clipped labels).
-  - **Fixed P1 KPI Truncation**: Compact Indian formatting (`39.16 Cr kg`, `₹13,552.56 Cr`, `$1.51B`) with exact full figures in tooltips and balanced responsive KPI grids.
-- **1-Click Client-Side Executive Report Studio** (zero server needed):
-  - **Word Executive Memo (`.docx` via `docx`)**: Matches `Micafungin_Sodium_Import_Market_Summary_2024.docx` layout with Sarv Biolabs navy header, KPI summary, Top Countries, Top Indian Parties, Top Products & Outlier-Protected Commercial Rate Analysis, and Audit Provenance notes.
-  - **Vector PDF Brief (`.pdf` via `jspdf` + `jspdf-autotable`)**: Print-ready A4 multi-page PDF with KPI boxes, vector tables, and page-numbered audit footers.
-  - **Styled Multi-Sheet Excel (`.xlsx` via `exceljs`)**: 4 formatted tabs (`Executive Summary`, `Country Summary`, `Product Breakdown`, `Filtered Shipments`) with frozen headers, auto-filters, Indian currency formats, and formula-injection neutralization.
-- **Click-Through Audit Trail**: Every generated report, CSV export, upload, and reconciliation is logged with a real **SHA-256 query fingerprint**, active sheet list, row count, and 1-click **"Inspect Backing Rows"** restore into Explorer (persisted encrypted in OPFS/IndexedDB).
-- **Billing vs. Customs Reconciliation**: Upload an internal Sarv Biolabs billing/dispatch `.xlsx`/`.csv` inside **Quality → Reconciliation** to match against customs export records by Invoice No. / Date / Qty (`kg`) / Value (INR) and flag variances or unmatched bills.
-- **Hostinger KVM 4 Ubuntu 22.04 LTS VPS Playbook** (`deploy/vps-ubuntu-22.04/`): Complete zero-Docker production deployment & hardening guide (`DEPLOYMENT.md`, `Caddyfile`, `harden-vps.sh`, `atlas.service`).
-- **Feb 2026 Export-Only Starter Snapshot**: Pre-seeded `public/snapshot.bin` (6.13 MB encrypted, 48,392 rows, `Sheet1` only).
+## Architecture (Zero-Docker Production Stack)
+- **Frontend**: React 19 + TypeScript + Vite 6 + Tailwind CSS v4 + shadcn/ui + TanStack Table + ECharts 6.
+- **Backend**: Java 21 / Spring Boot 3.5.9 (`127.0.0.1:8090`, systemd `atlas-api.service`).
+- **Analytics Engine**: Embedded DuckDB 1.5.6 querying ZSTD-compressed Parquet datasets (`/var/lib/atlas/parquet`) with strict RFC-4180 streaming ingestion (`fastexcel` → DuckDB).
+- **Database & Auth**: PostgreSQL 16 (`127.0.0.1:5432`, Flyway migrations), Argon2id password hashing, JDBC `HttpOnly; Secure; SameSite=Strict` sessions, CSRF protection, and hierarchical RBAC + platform feature gates.
+- **Reverse Proxy & TLS**: Caddy automatic HTTPS (`atlas.sarvbiolabs.com`, coexisting with `welcome.sarvbiolabs.com`).
+- **CI/CD**: GitHub Actions (`.github/workflows/deploy-vps.yml`) verifies frontend + backend tests on every push to `main` and auto-deploys to the Hostinger VPS via a dedicated self-hosted runner.
 
-## Quick Start (Windows 11 — Native, Zero Docker)
-1. Double-click **`start-atlas.bat`** (or right-click **`start-atlas.ps1`** → *Run with PowerShell*).
-2. Open `http://127.0.0.1:4173`.
-3. Paste the access code from **`Atlas-V3-access-code.txt`** to unlock.
+## Key Modules
+- **Directory & Explorer**: Multi-workbook search across 1M+ customs shipment rows, Indian number formatting (`Cr` / `L`), smart/exact/regex search, and virtualized inspection.
+- **Portfolio Hub**: 34-molecule Sarv Biolabs API & intermediate catalog with market share, pricing bands, and cross-sell opportunity scoring.
+- **Competitor Benchmarking**: Head-to-head exporter comparisons, subsidiary rollups, Sankey country flows, and country gap detection.
+- **Executive Report Studio**: 1-click `.docx`, `.pdf`, `.xlsx`, and `.csv` briefs branded for Sarv Biolabs with SHA-256 query lineage.
+- **Quality & Reconciliation**: Data-quality diagnostics and internal billing vs. customs export reconciliation.
+- **Access Control & Feature Gates**: Team user management, granular permission toggles, and platform-wide module switches.
 
-## CLI Commands
+## Local Development Commands
 ```bash
-npm install        # Install dependencies (Node 20+ recommended)
-npm run dev        # Start dev server
-npm run test       # Run Vitest security, schema, portfolio, reports & reconciliation tests
-npm run build      # Typecheck + production build + SHA-384 SRI injection
-npm run preview    # Preview production dist/ locally
+# Frontend (Node 22)
+npm ci
+npm run dev          # Vite dev server
+npm run test         # Vitest unit test suite
+npm run build        # Typecheck + Vite build + SHA-384 SRI check
+
+# Backend (Java 21 + Maven)
+cd backend
+mvn -B test          # Spring Boot JUnit integration tests
+mvn -B package       # Build executable JAR
 ```
+
+## Production Deployment
+See [`deploy/vps-v4/DEPLOYMENT-V4.md`](deploy/vps-v4/DEPLOYMENT-V4.md) for the Ubuntu 22.04 native installer (`install-atlas-v4.sh`), redeploy script (`update-atlas-v4.sh`), and nightly backup cron (`backup-atlas.sh`).
