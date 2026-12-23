@@ -155,9 +155,10 @@ export function AppShell() {
   return (
     <div className="flex min-h-dvh w-full flex-col bg-bg text-ink">
       <header className="sticky top-0 z-30 border-b border-border bg-surface/95 backdrop-blur-xs">
-        <div className="mx-auto flex h-12 max-w-[1600px] items-center justify-between gap-2 px-3 sm:px-4 xl:h-14 xl:px-5">
-          {/* Left: Brand + Inline 2XL Navigation */}
-          <div className="flex min-w-0 items-center gap-2.5 2xl:gap-3">
+        {/* Row 1: Brand + Global Utility Cluster (never crowds primary nav) */}
+        <div className="mx-auto flex h-12 max-w-[1600px] items-center justify-between gap-2 px-3 sm:px-4 lg:h-13 lg:px-6">
+          {/* Left: Brand */}
+          <div className="flex min-w-0 shrink-0 items-center gap-2">
             <button
               type="button"
               onClick={() => setView('directory')}
@@ -174,33 +175,10 @@ export function AppShell() {
                 </Badge>
               )}
             </button>
-
-            <nav aria-label="Primary views" className="hidden items-center gap-0.5 2xl:flex">
-              {visibleNavItems.map(({ id, label, icon: Icon }) => {
-                const active = view === id
-                return (
-                  <Button
-                    key={id}
-                    variant={active ? 'secondary' : 'ghost'}
-                    size="sm"
-                    onClick={() => setView(id)}
-                    className={cn(
-                      'h-8 shrink-0 gap-1.5 px-2 text-[13px] font-medium atlas-transition atlas-press 2xl:px-2.5',
-                      active
-                        ? 'bg-brand-soft text-brand-text hover:bg-brand-soft/80'
-                        : 'text-ink-secondary hover:text-ink',
-                    )}
-                  >
-                    <Icon className="h-3.5 w-3.5 shrink-0" />
-                    <span>{label}</span>
-                  </Button>
-                )
-              })}
-            </nav>
           </div>
 
           {/* Right: Utility Cluster */}
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
             {/* Command Palette trigger (V1+) */}
             {flags.commandPalette && (
               <>
@@ -212,7 +190,6 @@ export function AppShell() {
                   className="hidden h-8 shrink-0 gap-1.5 px-2 sm:inline-flex atlas-press"
                 >
                   <Search className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
-                  <span className="hidden text-xs text-ink-muted 2xl:inline">Jump...</span>
                   <kbd className="rounded border border-border bg-surface-subtle px-1 py-0.2 text-[10px] font-medium text-ink-muted">
                     ⌘K
                   </kbd>
@@ -250,15 +227,23 @@ export function AppShell() {
 
             {/* Upload (permission + feature gated, md+) */}
             {flags.upload && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setDrawer('upload')}
-                className="hidden h-8 shrink-0 gap-1.5 px-2.5 text-xs md:inline-flex atlas-press"
-              >
-                <Upload className="h-3.5 w-3.5 shrink-0" />
-                <span>Upload</span>
-              </Button>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setDrawer('upload')}
+                      aria-label="Upload workbook"
+                      className="hidden h-8 shrink-0 gap-1.5 px-2 text-xs md:inline-flex lg:px-2.5 atlas-press"
+                    />
+                  }
+                >
+                  <Upload className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden lg:inline">Upload</span>
+                </TooltipTrigger>
+                <TooltipContent>Upload shared workbook (.xlsx / .csv)</TooltipContent>
+              </Tooltip>
             )}
 
             {/* Shared Library (V1+) */}
@@ -298,12 +283,12 @@ export function AppShell() {
                       size="sm"
                       onClick={() => setDrawer('export')}
                       aria-label="Open Executive Report Studio and CSV exports"
-                      className="hidden h-8 shrink-0 gap-1.5 px-2.5 text-xs md:inline-flex atlas-press"
+                      className="hidden h-8 shrink-0 gap-1.5 px-2 text-xs md:inline-flex lg:px-2.5 atlas-press"
                     />
                   }
                 >
                   <FileText className="h-3.5 w-3.5 shrink-0" />
-                  <span>{flags.reportStudio ? 'Reports' : 'Export'}</span>
+                  <span className="hidden lg:inline">{flags.reportStudio ? 'Reports' : 'Export'}</span>
                 </TooltipTrigger>
                 <TooltipContent>
                   {flags.reportStudio
@@ -323,12 +308,12 @@ export function AppShell() {
                       size="sm"
                       onClick={() => setDrawer('audit')}
                       aria-label="Open Click-Through Audit Trail"
-                      className="hidden h-8 shrink-0 gap-1.5 px-2.5 text-xs md:inline-flex atlas-press"
+                      className="hidden h-8 shrink-0 gap-1.5 px-2 text-xs md:inline-flex lg:px-2.5 atlas-press"
                     />
                   }
                 >
                   <History className="h-3.5 w-3.5 shrink-0" />
-                  <span>Audit</span>
+                  <span className="hidden lg:inline">Audit</span>
                   {auditCount > 0 && (
                     <Badge
                       variant="secondary"
@@ -342,7 +327,7 @@ export function AppShell() {
               </Tooltip>
             )}
 
-            {/* Desktop xl+ Theme & Workspace Overflow */}
+            {/* Desktop md+ Theme & Workspace Overflow */}
             <div className="hidden shrink-0 items-center gap-0.5 md:flex">
               {flags.themeToggle && (
                 <Tooltip>
@@ -408,13 +393,13 @@ export function AppShell() {
                   }
                 >
                   <UserIcon className="h-3.5 w-3.5 shrink-0 text-brand-text" />
-                  <span className="hidden max-w-[130px] truncate font-medium sm:inline">
+                  <span className="hidden max-w-[140px] truncate font-medium sm:inline">
                     {user.displayName}
                   </span>
                   <Badge
                     variant="secondary"
                     className={cn(
-                      'hidden px-1.5 py-0 text-[9px] font-semibold 2xl:inline-flex',
+                      'hidden px-1.5 py-0 text-[9px] font-semibold lg:inline-flex',
                       roleBadgeClass(getDisplayRole(user.role)),
                     )}
                   >
@@ -457,33 +442,24 @@ export function AppShell() {
                     )}
                   </DropdownMenuGroup>
 
-                  {/* Compact mobile/tablet actions inside account menu on <xl */}
+                  {/* Compact mobile actions inside account menu on <md */}
                   <div className="md:hidden">
                     <DropdownMenuSeparator />
                     <DropdownMenuGroup>
                       {flags.upload && (
-                        <DropdownMenuItem
-                          onClick={() => setDrawer('upload')}
-                          className="md:hidden"
-                        >
+                        <DropdownMenuItem onClick={() => setDrawer('upload')}>
                           <Upload className="h-3.5 w-3.5 shrink-0" />
                           Upload Workbook
                         </DropdownMenuItem>
                       )}
                       {flags.exports && (
-                        <DropdownMenuItem
-                          onClick={() => setDrawer('export')}
-                          className="md:hidden"
-                        >
+                        <DropdownMenuItem onClick={() => setDrawer('export')}>
                           <FileText className="h-3.5 w-3.5 shrink-0" />
                           {flags.reportStudio ? 'Reports & CSV Export' : 'Export CSV'}
                         </DropdownMenuItem>
                       )}
                       {flags.auditTrail && (
-                        <DropdownMenuItem
-                          onClick={() => setDrawer('audit')}
-                          className="md:hidden"
-                        >
+                        <DropdownMenuItem onClick={() => setDrawer('audit')}>
                           <History className="h-3.5 w-3.5 shrink-0" />
                           Audit Trail
                         </DropdownMenuItem>
@@ -522,11 +498,11 @@ export function AppShell() {
           </div>
         </div>
 
-        {/* Row 2 for md..xl (768px - 1279px) */}
-        <div className="hidden border-t border-border bg-surface-subtle/40 md:block 2xl:hidden">
+        {/* Row 2: Dedicated Primary Workspace Navigation (md+ — zero overlap at 768px to 1920px+) */}
+        <div className="hidden border-t border-border/80 bg-surface-subtle/35 md:block">
           <nav
             aria-label="Primary views"
-            className="mx-auto flex h-10 max-w-[1600px] items-center justify-between gap-1 px-4"
+            className="mx-auto flex h-10 max-w-[1600px] items-center gap-1 overflow-x-auto px-3 sm:px-4 lg:px-6"
           >
             {visibleNavItems.map(({ id, label, icon: Icon }) => {
               const active = view === id
@@ -537,14 +513,14 @@ export function AppShell() {
                   size="sm"
                   onClick={() => setView(id)}
                   className={cn(
-                    'h-7.5 flex-1 gap-1.5 px-2 text-xs font-medium atlas-transition atlas-press',
+                    'h-7.5 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-[13px] font-medium atlas-transition atlas-press',
                     active
                       ? 'bg-brand-soft text-brand-text hover:bg-brand-soft/80'
                       : 'text-ink-secondary hover:text-ink',
                   )}
                 >
                   <Icon className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">{label}</span>
+                  <span>{label}</span>
                 </Button>
               )
             })}
