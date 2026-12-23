@@ -540,7 +540,7 @@ export function PortfolioView() {
                               className="gap-1 px-1.5 text-[10px]"
                             >
                               <CountryFlag country={c.name} className="h-2.5 w-3.5" />
-                              <span className="max-w-[90px] truncate">{c.name}</span>
+                              <span className="max-w-[140px] truncate">{c.name}</span>
                             </Badge>
                           ))}
                         </div>

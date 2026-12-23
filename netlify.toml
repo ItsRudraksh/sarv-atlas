@@ -1,4 +1,8 @@
+# Netlify deployment is intentionally disabled for Atlas Platform V4.
+# Production is hosted natively on Hostinger VPS via Caddy + Spring Boot + PostgreSQL 16
+# at https://atlas.sarvbiolabs.com.
 [build]
+  ignore = "exit 0"
   command = "npm run build"
   publish = "dist"
 

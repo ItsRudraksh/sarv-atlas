@@ -64,7 +64,7 @@ export function formatInr(val: number | string | null | undefined, compact = fal
 
   if (compact) {
     if (abs >= 1e7) {
-      return `${sign}₹${(abs / 1e7).toFixed(2)} Cr`
+      return `${sign}₹${INR_DEC_FMT.format(abs / 1e7)} Cr`
     }
     if (abs >= 1e5) {
       return `${sign}₹${(abs / 1e5).toFixed(2)} L`
@@ -91,7 +91,7 @@ export function formatUsd(val: number | string | null | undefined, compact = fal
 
   if (compact) {
     if (abs >= 1e9) {
-      return `${sign}$${(abs / 1e9).toFixed(2)}B`
+      return `${sign}$${USD_DEC_FMT.format(abs / 1e9)}B`
     }
     if (abs >= 1e6) {
       return `${sign}$${(abs / 1e6).toFixed(2)}M`
@@ -141,7 +141,7 @@ export function formatQtyKgCompact(kg: number | null | undefined): string {
   const sign = num < 0 ? '-' : ''
   const abs = Math.abs(num)
   if (abs >= 1e7) {
-    return `${sign}${(abs / 1e7).toFixed(2)} Cr kg`
+    return `${sign}${INR_DEC_FMT.format(abs / 1e7)} Cr kg`
   }
   if (abs >= 1e5) {
     return `${sign}${(abs / 1e5).toFixed(2)} L kg`
