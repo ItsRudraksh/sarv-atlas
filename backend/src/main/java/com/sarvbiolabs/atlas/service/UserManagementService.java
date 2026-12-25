@@ -62,6 +62,19 @@ public class UserManagementService {
         }
     }
 
+    public boolean canViewOwnCompanyData(AtlasUserPrincipal actor) {
+        if (actor == null) {
+            return false;
+        }
+        UserRecord fresh = getFreshUserRecord(actor.getId());
+        if (!fresh.active()) {
+            return false;
+        }
+        return fresh.role() == UserRole.SUPER_ADMIN
+                || fresh.role() == UserRole.ADMIN
+                || fresh.permissions().contains(Permission.VIEW_OWN_COMPANY_DATA);
+    }
+
     public List<UserDto> listUsersForAdmin(AtlasUserPrincipal actor) {
         UserRecord freshActor = requireActiveActor(actor);
         if (freshActor.hierarchyRank() < UserRole.SUB_ADMIN.getRank()) {
@@ -148,6 +161,11 @@ public class UserManagementService {
         enforceStrictHierarchy(freshActor, target, "modify permissions for");
 
         Set<Permission> updated = normalizePermissions(permissions);
+        if (updated.contains(Permission.VIEW_OWN_COMPANY_DATA)
+                && freshActor.role() != UserRole.SUPER_ADMIN
+                && freshActor.role() != UserRole.ADMIN) {
+            throw AtlasException.forbidden("Only Admin users can grant Sarv Biolabs own-company data access");
+        }
         userRepository.updatePermissions(target.id(), updated, Instant.now());
 
         Map<String, Object> details = new LinkedHashMap<>();

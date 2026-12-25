@@ -31,13 +31,15 @@ export class ApiError extends Error {
   status: number
   code?: string
   details?: unknown
+  restricted: boolean
 
-  constructor(message: string, status: number, code?: string, details?: unknown) {
+  constructor(message: string, status: number, code?: string, details?: unknown, restricted = false) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
     this.details = details
+    this.restricted = restricted || code === 'RESTRICTED_COMPANY_DATA'
   }
 }
 
@@ -88,7 +90,10 @@ async function parseErrorResponse(res: Response): Promise<ApiError> {
     // Fall back to default HTTP status message
   }
 
-  return new ApiError(message, res.status, code, details)
+  const restricted =
+    code === 'RESTRICTED_COMPANY_DATA' ||
+    (typeof details === 'object' && details !== null && (details as Record<string, unknown>).restricted === true)
+  return new ApiError(message, res.status, code, details, restricted)
 }
 
 interface ApiFetchOptions {
@@ -180,6 +185,7 @@ function isServerWorkbook(value: unknown): value is ServerWorkbook {
 function subscribeUploadJobEvents(
   jobId: string,
   onProgress?: (ev: WorkbookUploadProgressEvent) => void,
+  signal?: AbortSignal,
 ): Promise<ServerWorkbook> {
   return new Promise<ServerWorkbook>((resolve, reject) => {
     if (typeof EventSource === 'undefined') {
@@ -197,6 +203,15 @@ function subscribeUploadJobEvents(
       settled = true
       es.close()
       fn()
+    }
+    if (signal) {
+      if (signal.aborted) {
+        finish(() => reject(new DOMException('Upload cancelled', 'AbortError')))
+        return
+      }
+      signal.addEventListener('abort', () => {
+        finish(() => reject(new DOMException('Upload cancelled', 'AbortError')))
+      }, { once: true })
     }
 
     es.addEventListener('progress', (event) => {
@@ -326,6 +341,10 @@ export const atlasApi = {
   },
 
   // ---- Shared Workbooks ----
+  getWorkbookLimits(signal?: AbortSignal) {
+    return apiFetch<import('@/types/atlas').UploadLimits>('/workbooks/limits', { method: 'GET', signal })
+  },
+
   listWorkbooks(signal?: AbortSignal) {
     return apiFetch<ServerWorkbook[]>('/workbooks', { method: 'GET', signal })
   },

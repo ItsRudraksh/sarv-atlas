@@ -284,6 +284,8 @@ export interface QualityResult {
   stats: ScopeSummaryStats
   duplicateRowCount: number
   duplicateInrImpact: string
+  autoCleanedByDefault?: boolean
+  duplicatesExcluded?: boolean
   missingCurrencyRows: number
   withheldBuyerRows: number
   unknownStateRows: number
@@ -407,9 +409,20 @@ export interface CompetitorFlowLink {
   totalInr: number
 }
 
+export interface SharedBuyerEntry {
+  buyer: string
+  competitors: string[]
+  competitorCount: number
+}
+
 export interface CompetitorBenchmarkResult {
   stats: ScopeSummaryStats
-  competitors: CompetitorMetrics[]
+  competitors: (CompetitorMetrics & {
+    sharedBuyersCount?: number
+    exclusiveBuyersCount?: number
+  })[]
+  discoveredExporters?: string[]
+  sharedBuyers?: SharedBuyerEntry[]
   countryGaps: {
     country: string
     sarvQtyKg: number
@@ -507,6 +520,7 @@ export type AtlasPermission =
   | 'EDIT_PORTFOLIO_ALIASES'
   | 'VIEW_AUDIT_TRAIL'
   | 'RUN_RECONCILIATION'
+  | 'VIEW_OWN_COMPANY_DATA'
 
 export const ALL_ATLAS_PERMISSIONS: { id: AtlasPermission; label: string; description: string }[] = [
   { id: 'VIEW_WORKBENCH', label: 'View Workbench', description: 'Access analytics views and search trade records' },
@@ -517,6 +531,7 @@ export const ALL_ATLAS_PERMISSIONS: { id: AtlasPermission; label: string; descri
   { id: 'EDIT_PORTFOLIO_ALIASES', label: 'Edit Portfolio Aliases', description: 'Modify Sarv Biolabs molecule catalog and search aliases' },
   { id: 'VIEW_AUDIT_TRAIL', label: 'View Audit Trail', description: 'Inspect SHA-256 lineage and server audit history' },
   { id: 'RUN_RECONCILIATION', label: 'Run Reconciliation', description: 'Reconcile internal billing files against customs records' },
+  { id: 'VIEW_OWN_COMPANY_DATA', label: 'View Own Company Data', description: 'View and search Sarv Biolabs internal export/import sales records' },
 ]
 
 export interface AuthUser {
@@ -604,3 +619,12 @@ export interface AuditLogItem {
 }
 
 export type RowDetailResponse = CanonicalTradeRow
+
+export interface UploadLimits {
+  maxFileSizeBytes: number
+  maxFileSizeMb: number
+  allowedExtensions: string[]
+  maxBatchFiles: number
+  maxTotalWorkbooks: number
+  currentWorkbooks: number
+}

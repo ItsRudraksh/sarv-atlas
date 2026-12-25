@@ -12,10 +12,17 @@ public enum Permission {
     EXPORT_REPORTS,
     EDIT_PORTFOLIO_ALIASES,
     VIEW_AUDIT_TRAIL,
-    RUN_RECONCILIATION;
+    RUN_RECONCILIATION,
+    VIEW_OWN_COMPANY_DATA;
 
     public static Set<Permission> all() {
         return EnumSet.allOf(Permission.class);
+    }
+
+    public static Set<Permission> allExceptOwnCompany() {
+        EnumSet<Permission> set = EnumSet.allOf(Permission.class);
+        set.remove(VIEW_OWN_COMPANY_DATA);
+        return set;
     }
 
     public static Permission fromString(String value) {

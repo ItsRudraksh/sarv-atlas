@@ -115,7 +115,8 @@ class AtlasV4IntegrationTest {
         Map<String, Object> aUser = asMap(abhishek.getJson("/api/v1/auth/me").get("user"));
         assertThat(aUser.get("role")).isEqualTo("SUB_ADMIN");
         assertThat(((Number) aUser.get("hierarchyRank")).intValue()).isEqualTo(20);
-        assertThat(asStringList(aUser.get("permissions"))).containsExactlyInAnyOrderElementsOf(allPermNames);
+        List<String> subAdminPermNames = com.sarvbiolabs.atlas.model.Permission.allExceptOwnCompany().stream().map(Enum::name).toList();
+        assertThat(asStringList(aUser.get("permissions"))).containsExactlyInAnyOrderElementsOf(subAdminPermNames);
     }
 
     // =========================================================================

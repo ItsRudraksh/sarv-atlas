@@ -15,6 +15,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
+import java.util.Set;
 import java.util.UUID;
 
 @Component
@@ -49,6 +50,7 @@ public class BootstrapSeeder implements ApplicationRunner {
                 "rudraksh",
                 "Rudraksh Kapoor",
                 UserRole.SUPER_ADMIN,
+                Permission.all(),
                 bootstrap.getRudrakshPassword(),
                 "ATLAS_RUDRAKSH_PASSWORD"
         );
@@ -57,6 +59,7 @@ public class BootstrapSeeder implements ApplicationRunner {
                 "gautam",
                 "Gautam Sir",
                 UserRole.ADMIN,
+                Permission.all(),
                 bootstrap.getGautamPassword(),
                 "ATLAS_GAUTAM_PASSWORD"
         );
@@ -65,6 +68,7 @@ public class BootstrapSeeder implements ApplicationRunner {
                 "abhishek",
                 "Abhishek Sir",
                 UserRole.SUB_ADMIN,
+                Permission.allExceptOwnCompany(),
                 bootstrap.getAbhishekPassword(),
                 "ATLAS_ABHISHEK_PASSWORD"
         );
@@ -82,6 +86,7 @@ public class BootstrapSeeder implements ApplicationRunner {
             String username,
             String displayName,
             UserRole role,
+            Set<Permission> permissions,
             String rawPassword,
             String envVarName
     ) {
@@ -112,7 +117,7 @@ public class BootstrapSeeder implements ApplicationRunner {
                 now,
                 now,
                 null,
-                Permission.all()
+                permissions
         );
         userRepository.insert(record);
         log.info("Seeded bootstrap user '{}' ({}) with role {}", username, email, role.name());

@@ -37,6 +37,8 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { CountryFlag } from '@/components/ui/CountryFlag'
 import { EmptyState } from '@/components/ui/EmptyState'
+import { AccessRestrictedState } from '@/components/ui/AccessRestrictedState'
+import { QueryProgressBar } from '@/components/ui/QueryProgressBar'
 
 type ReconcileFilter = 'all' | ReconciliationStatus
 
@@ -122,7 +124,8 @@ export function QualityView() {
 }
 
 function DataQualityAuditTab() {
-  const { data, loading, error } = useQualityQuery()
+  const { data, loading, isFetching, error, restricted } = useQualityQuery()
+  const resetQuery = useAtlasStore((s) => s.resetQuery)
   const query = useAtlasStore((s) => s.query)
   const setQuery = useAtlasStore((s) => s.setQuery)
   const addFilter = useAtlasStore((s) => s.addFilter)
@@ -144,6 +147,9 @@ function DataQualityAuditTab() {
     setView('explorer')
   }
 
+  if (restricted) {
+    return <AccessRestrictedState message={error} onReset={resetQuery} />
+  }
   if (error) {
     return (
       <div className="rounded-xl border border-danger/30 bg-danger-soft px-4 py-3 text-xs text-danger">
@@ -179,6 +185,7 @@ function DataQualityAuditTab() {
 
   return (
     <div className="flex flex-col gap-4">
+      <QueryProgressBar active={isFetching} />
       {/* Audit Callout Cards */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {/* Duplicates Card */}
@@ -206,10 +213,10 @@ function DataQualityAuditTab() {
               {query.excludeDuplicates ? (
                 <>
                   <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                  Excluding Duplicates
+                  Auto-Cleaned (Inspect Raw)
                 </>
               ) : (
-                'Exclude Duplicates'
+                'Re-enable Auto-Clean'
               )}
             </Button>
           </div>

@@ -67,6 +67,7 @@ export interface FeatureFlags {
   pivot: boolean
   exports: boolean
   multiUser: boolean
+  ownCompanyData: boolean
 }
 
 export interface FeatureTierMeta {
@@ -135,6 +136,11 @@ export function isSuperAdmin(user: AuthUser | null | undefined): boolean {
   return user?.role === 'SUPER_ADMIN'
 }
 
+export function canViewOwnCompanyData(user: AuthUser | null | undefined): boolean {
+  if (!user) return false
+  return isAdminRole(user) || hasPermission(user, 'VIEW_OWN_COMPANY_DATA')
+}
+
 /**
  * Frontend-only display masking: show SUPER_ADMIN as ADMIN so team hierarchy
  * appears peer-level in the UI while keeping backend RBAC & Feature Gates intact.
@@ -190,6 +196,7 @@ export function getFeatureFlags(
     pivot: cfg.allowPivot,
     exports: cfg.allowExports && canExportPerm,
     multiUser: tier >= 4,
+    ownCompanyData: user ? canViewOwnCompanyData(user) : false,
   }
 }
 

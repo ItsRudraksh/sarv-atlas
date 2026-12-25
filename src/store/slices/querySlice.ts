@@ -17,7 +17,7 @@ export const DEFAULT_QUERY_STATE: QueryState = {
   materialClass: 'ALL',
   dateStart: '',
   dateEnd: '',
-  excludeDuplicates: false,
+  excludeDuplicates: true,
   filters: [],
   filterLogic: 'AND',
   countryFilter: null,

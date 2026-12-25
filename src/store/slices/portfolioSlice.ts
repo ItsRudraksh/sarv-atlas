@@ -2,7 +2,7 @@ import type { StateCreator } from 'zustand'
 import type { AtlasStore } from '@/store'
 import type { PortfolioProduct, TimeGrain } from '@/types/atlas'
 import { atlasApi } from '@/lib/atlasApi'
-import { DEFAULT_BENCHMARK_COMPETITORS, SARV_PORTFOLIO_CATALOG } from '@/lib/portfolio'
+import { SARV_PORTFOLIO_CATALOG } from '@/lib/portfolio'
 
 export interface PortfolioSlice {
   portfolioCatalog: PortfolioProduct[]
@@ -59,7 +59,7 @@ export const createPortfolioSlice: StateCreator<AtlasStore, [], [], PortfolioSli
     set({ portfolioCatalog: Array.isArray(saved) && saved.length > 0 ? saved : fresh })
   },
 
-  selectedCompetitors: [...DEFAULT_BENCHMARK_COMPETITORS],
+  selectedCompetitors: [],
 
   setSelectedCompetitors: (names: string[]) => {
     set({ selectedCompetitors: Array.from(new Set(names.filter(Boolean))) })

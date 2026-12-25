@@ -27,6 +27,8 @@ import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { CountryFlag } from '@/components/ui/CountryFlag'
 import { EmptyState } from '@/components/ui/EmptyState'
+import { AccessRestrictedState } from '@/components/ui/AccessRestrictedState'
+import { QueryProgressBar } from '@/components/ui/QueryProgressBar'
 
 const MATERIAL_BADGE: Record<
   MaterialClass,
@@ -44,7 +46,7 @@ const MATERIAL_BADGE: Record<
 }
 
 export function ExplorerView() {
-  const { data, loading, error } = useExplorerQuery()
+  const { data, loading, isFetching, error, restricted } = useExplorerQuery()
   const visibleColumns = useAtlasStore((s) => s.visibleColumns)
   const explorerSort = useAtlasStore((s) => s.explorerSort)
   const setExplorerSort = useAtlasStore((s) => s.setExplorerSort)

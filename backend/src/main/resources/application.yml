@@ -44,6 +44,14 @@ management:
 atlas:
   storage:
     dir: ${ATLAS_STORAGE_DIR:./data/storage}
+  upload:
+    max-file-size-bytes: ${ATLAS_MAX_UPLOAD_BYTES:262144000}
+    allowed-extensions:
+      - .xlsx
+      - .xlsm
+      - .csv
+    max-batch-files: ${ATLAS_MAX_BATCH_FILES:10}
+    max-total-workbooks: ${ATLAS_MAX_TOTAL_WORKBOOKS:50}
   bootstrap:
     rudraksh-password: ${ATLAS_RUDRAKSH_PASSWORD:}
     gautam-password: ${ATLAS_GAUTAM_PASSWORD:}

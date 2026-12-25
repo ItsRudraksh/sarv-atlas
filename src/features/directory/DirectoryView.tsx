@@ -40,6 +40,8 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Skeleton } from '@/components/ui/skeleton'
 import { CountryFlag } from '@/components/ui/CountryFlag'
 import { EmptyState } from '@/components/ui/EmptyState'
+import { AccessRestrictedState } from '@/components/ui/AccessRestrictedState'
+import { QueryProgressBar } from '@/components/ui/QueryProgressBar'
 
 type CurrencyMode = 'INR' | 'USD' | 'BOTH'
 
@@ -76,6 +78,15 @@ export function DirectoryView() {
   const query = useAtlasStore((s) => s.query)
   const setQuery = useAtlasStore((s) => s.setQuery)
   const resetQuery = useAtlasStore((s) => s.resetQuery)
+  const [localQ, setLocalQ] = React.useState(query.q)
+  React.useEffect(() => {
+    setLocalQ(query.q)
+  }, [query.q])
+  React.useEffect(() => {
+    if (localQ === query.q) return
+    const timer = window.setTimeout(() => setQuery({ q: localQ }), 200)
+    return () => window.clearTimeout(timer)
+  }, [localQ, query.q, setQuery])
   const directoryMode = useAtlasStore((s) => s.directoryMode)
   const setDirectoryMode = useAtlasStore((s) => s.setDirectoryMode)
   const currencyMode = useAtlasStore((s) => s.currencyMode)
@@ -89,6 +100,8 @@ export function DirectoryView() {
 
   const activeStats = directoryMode === 'trade' ? dirQuery.data?.stats : netQuery.data?.stats
   const loading = directoryMode === 'trade' ? dirQuery.loading : netQuery.loading
+  const isFetching = directoryMode === 'trade' ? dirQuery.isFetching : netQuery.isFetching
+  const restricted = directoryMode === 'trade' ? dirQuery.restricted : netQuery.restricted
   const error = directoryMode === 'trade' ? dirQuery.error : netQuery.error
 
   const handleDrillGroup = (group: DirectoryGroupRow) => {
@@ -177,13 +190,25 @@ export function DirectoryView() {
               <div className="relative flex min-w-0 flex-1 items-center">
                 <Search className="pointer-events-none absolute left-3 h-4 w-4 shrink-0 text-ink-muted" />
                 <Input
+                  id="atlas-search-input"
+                  data-atlas-search=""
                   type="search"
-                  value={query.q}
-                  onChange={(e) => setQuery({ q: e.target.value })}
+                  value={localQ}
+                  onChange={(e) => setLocalQ(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && localQ !== query.q) {
+                      setQuery({ q: localQ })
+                    }
+                  }}
                   placeholder="Search molecule, party, HS, country..."
                   aria-label="Search trade records"
-                  className="h-9 pl-9 pr-8 text-sm"
+                  className="h-9 pl-9 pr-12 text-sm"
                 />
+                {!localQ && (
+                  <kbd className="pointer-events-none absolute right-2.5 hidden rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-muted sm:inline-block">
+                    /
+                  </kbd>
+                )}
                 {query.q && (
                   <Button
                     type="button"
@@ -454,7 +479,11 @@ export function DirectoryView() {
         </div>
       )}
 
-      {error && (
+      <QueryProgressBar active={isFetching} />
+      {restricted ? (
+        <AccessRestrictedState message={error} onReset={() => { setLocalQ(''); resetQuery() }} />
+      ) : null}
+      {!restricted && error && (
         <div className="rounded-xl border border-danger/30 bg-danger-soft px-4 py-3 text-xs text-danger">
           Query failed: {error}
         </div>

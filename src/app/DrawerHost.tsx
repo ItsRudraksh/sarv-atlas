@@ -613,6 +613,7 @@ function ExportDrawer({
   const exportCsv = useAtlasStore((s) => s.exportCsv)
   const exportDirectoryCsv = useAtlasStore((s) => s.exportDirectoryCsv)
   const exportPivotCsv = useAtlasStore((s) => s.exportPivotCsv)
+  const exportQuickPack = useAtlasStore((s) => s.exportQuickPack)
   const generateExecutiveReport = useAtlasStore((s) => s.generateExecutiveReport)
   const features = useAtlasStore((s) => s.features)
   const user = useAtlasStore((s) => s.user)
@@ -735,6 +736,59 @@ function ExportDrawer({
         )}
 
         {/* Fast Raw CSV Snapshots */}
+        <div className="space-y-2.5">
+          <h4 className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+            1-Click Intelligence Packs
+          </h4>
+          <div className="grid grid-cols-2 gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={exporting}
+              onClick={() => void exportQuickPack('exporter').then(() => toast.success('Downloaded Exporter-wise breakdown'))}
+              className="justify-start text-xs"
+            >
+              Exporter-wise (.csv)
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={exporting}
+              onClick={() => void exportQuickPack('importer').then(() => toast.success('Downloaded Importer-wise breakdown'))}
+              className="justify-start text-xs"
+            >
+              Importer-wise (.csv)
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={exporting}
+              onClick={() => void exportQuickPack('country').then(() => toast.success('Downloaded Country-wise breakdown'))}
+              className="justify-start text-xs"
+            >
+              Country-wise (.csv)
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={exporting}
+              onClick={() => void exportQuickPack('molecule').then(() => toast.success('Downloaded Molecule Pricing CSV'))}
+              className="justify-start text-xs"
+            >
+              Molecule Pricing (.csv)
+            </Button>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={exporting}
+            onClick={() => void exportQuickPack('shipments').then(() => toast.success('Downloaded Clean Shipments Excel'))}
+            className="w-full text-xs"
+          >
+            Clean Deduplicated Shipments (.xlsx)
+          </Button>
+        </div>
+
         <div className="space-y-2.5">
           <h4 className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
             Raw CSV Snapshots

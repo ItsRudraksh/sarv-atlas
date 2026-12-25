@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useAtlasStore } from '@/store'
+import { ApiError } from '@/lib/atlasApi'
 import { queryRpc } from '@/workers/rpc'
 import type {
   CanonicalTradeRow,
@@ -17,7 +18,9 @@ import type {
 export interface WorkerQueryState<T> {
   data: T | null
   loading: boolean
+  isFetching: boolean
   error: string | null
+  restricted: boolean
   refetch: () => void
   refresh: () => void
 }
@@ -31,6 +34,7 @@ function useAsyncWorkerCall<T>(
   const [data, setData] = useState<T | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [restricted, setRestricted] = useState(false)
   const [nonce, setNonce] = useState(0)
 
   const refetch = useCallback(() => setNonce((n) => n + 1), [])
@@ -45,6 +49,7 @@ function useAsyncWorkerCall<T>(
     const controller = new AbortController()
     setLoading(true)
     setError(null)
+    setRestricted(false)
 
     fn(controller.signal)
       .then((res) => {
@@ -56,6 +61,9 @@ function useAsyncWorkerCall<T>(
       .catch((err: unknown) => {
         if (controller.signal.aborted) return
         if (err instanceof DOMException && err.name === 'AbortError') return
+        const isRestricted = err instanceof ApiError && err.restricted
+        setRestricted(isRestricted)
+        if (isRestricted) setData(null)
         setError(err instanceof Error ? err.message : String(err))
         setLoading(false)
       })
@@ -66,7 +74,7 @@ function useAsyncWorkerCall<T>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, enabled, nonce, ...deps])
 
-  return { data, loading, error, refetch, refresh: refetch }
+  return { data, loading, isFetching: loading && data !== null, error, restricted, refetch, refresh: refetch }
 }
 
 export function useDirectoryQuery(

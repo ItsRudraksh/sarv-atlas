@@ -7,6 +7,8 @@ import com.sarvbiolabs.atlas.model.WorkbookRecord;
 import com.sarvbiolabs.atlas.repository.WorkbookRepository;
 import org.dhatim.fastexcel.Workbook;
 import org.dhatim.fastexcel.Worksheet;
+import jakarta.annotation.PreDestroy;
+import org.duckdb.DuckDBConnection;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -36,20 +38,18 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.regex.Pattern;
 
 @Service
 public class DuckDbQueryService {
 
     private static final Logger log = LoggerFactory.getLogger(DuckDbQueryService.class);
 
-    private static final List<String> DEFAULT_BENCHMARK_COMPETITORS = List.of(
-            "SARV BIOLABS PRIVATE LIMITED",
-            "INDIA GLYCOLS LIMITED (ENATURE)",
-            "SUMAR BIOTECH LLP",
-            "HETERO GROUP",
-            "MSN GROUP",
-            "OMNIGEN"
+    private static final Pattern SARV_SEARCH_PATTERN = Pattern.compile(
+            "(?i)(?:\\bsarv\\b|sarv\\s*bio|sarvbiolabs)"
     );
+    private static final int MAX_CACHE_ENTRIES = 256;
 
     private static final Map<String, String> FIELD_COLUMN_MAP = buildFieldColumnMap();
     private static final Set<String> NUMERIC_COLUMNS = Set.of(
@@ -105,9 +105,83 @@ public class DuckDbQueryService {
     }
 
     private final WorkbookRepository workbookRepository;
+    private final ReentrantReadWriteLock engineLock = new ReentrantReadWriteLock();
+    private volatile DuckDBConnection sharedConn;
+    private volatile String materializedSignature;
+    private final Map<String, Map<String, Object>> queryCache = Collections.synchronizedMap(
+            new LinkedHashMap<>(MAX_CACHE_ENTRIES + 1, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Map<String, Object>> eldest) {
+                    return size() > MAX_CACHE_ENTRIES;
+                }
+            }
+    );
 
     public DuckDbQueryService(WorkbookRepository workbookRepository) {
         this.workbookRepository = workbookRepository;
+    }
+
+    public void invalidateCache() {
+        queryCache.clear();
+        engineLock.writeLock().lock();
+        try {
+            materializedSignature = null;
+        } finally {
+            engineLock.writeLock().unlock();
+        }
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        engineLock.writeLock().lock();
+        try {
+            if (sharedConn != null) {
+                try {
+                    sharedConn.close();
+                } catch (SQLException ignored) {
+                }
+                sharedConn = null;
+            }
+        } finally {
+            engineLock.writeLock().unlock();
+        }
+    }
+
+    public boolean isSarvTerm(String value) {
+        return value != null && !value.isBlank() && SARV_SEARCH_PATTERN.matcher(value).find();
+    }
+
+    @SuppressWarnings("unchecked")
+    public void assertNotRestrictedSarvSearch(Map<String, Object> query, List<String> competitorNames, boolean canViewOwnCompany) {
+        if (canViewOwnCompany) {
+            return;
+        }
+        if (competitorNames != null) {
+            for (String c : competitorNames) {
+                if (isSarvTerm(c)) {
+                    throw AtlasException.restrictedCompanyData();
+                }
+            }
+        }
+        if (query == null) {
+            return;
+        }
+        for (String key : List.of("q", "supplierFilter", "buyerFilter", "productFilter")) {
+            if (isSarvTerm(strVal(query, key, ""))) {
+                throw AtlasException.restrictedCompanyData();
+            }
+        }
+        Object filtersObj = query.get("filters");
+        if (filtersObj instanceof List<?> filterList) {
+            for (Object item : filterList) {
+                if (item instanceof Map<?, ?> fm) {
+                    String val = strVal((Map<String, Object>) fm, "value", "");
+                    if (isSarvTerm(val)) {
+                        throw AtlasException.restrictedCompanyData();
+                    }
+                }
+            }
+        }
     }
 
     // =========================================================================
@@ -115,6 +189,11 @@ public class DuckDbQueryService {
     // =========================================================================
 
     public Map<String, Object> queryOverview(Map<String, Object> query, String grain) {
+        return queryOverview(query, grain, true);
+    }
+
+    public Map<String, Object> queryOverview(Map<String, Object> query, String grain, boolean canViewOwnCompany) {
+        assertNotRestrictedSarvSearch(query, null, canViewOwnCompany);
         long t0 = System.nanoTime();
         String safeGrain = normalizeGrain(grain);
         List<WorkbookRecord> workbooks = resolveWorkbooks(query);
@@ -130,7 +209,12 @@ public class DuckDbQueryService {
             return empty;
         }
 
-        SqlContext ctx = buildFilteredCte(workbooks, query);
+        String cacheKey = buildCacheKey("overview", safeGrain, canViewOwnCompany, workbooks, query);
+        Map<String, Object> cached = queryCache.get(cacheKey);
+        if (cached != null) return cached;
+
+        ensureMaterialized(workbooks);
+        SqlContext ctx = buildFilteredCte(workbooks, query, canViewOwnCompany);
         try (Connection conn = openDuckDb()) {
             Map<String, Object> stats = computeStats(conn, ctx, t0);
             List<Map<String, Object>> timeline = computeTimeline(conn, ctx, safeGrain);
@@ -149,6 +233,7 @@ public class DuckDbQueryService {
             res.put("topProducts", topProducts);
             res.put("byMode", byMode);
             res.put("byMaterialClass", byMaterialClass);
+            queryCache.put(cacheKey, res);
             return res;
         } catch (SQLException e) {
             throw wrapSqlError("overview", e);
@@ -160,10 +245,15 @@ public class DuckDbQueryService {
     // =========================================================================
 
     public Map<String, Object> queryDirectory(Map<String, Object> query) {
-        return queryDirectory(query, null);
+        return queryDirectory(query, null, true);
     }
 
     public Map<String, Object> queryDirectory(Map<String, Object> query, String requestedLevel) {
+        return queryDirectory(query, requestedLevel, true);
+    }
+
+    public Map<String, Object> queryDirectory(Map<String, Object> query, String requestedLevel, boolean canViewOwnCompany) {
+        assertNotRestrictedSarvSearch(query, null, canViewOwnCompany);
         long t0 = System.nanoTime();
         String level = resolveDirectoryLevel(query, requestedLevel);
         String direction = strVal(query, "direction", "ALL");
@@ -193,7 +283,12 @@ public class DuckDbQueryService {
         };
         String addrCol = "buyer".equals(level) ? "importer_addr" : "exporter_addr";
 
-        SqlContext ctx = buildFilteredCte(workbooks, query);
+        String cacheKey = buildCacheKey("directory", level, canViewOwnCompany, workbooks, query);
+        Map<String, Object> cached = queryCache.get(cacheKey);
+        if (cached != null) return cached;
+
+        ensureMaterialized(workbooks);
+        SqlContext ctx = buildFilteredCte(workbooks, query, canViewOwnCompany);
         try (Connection conn = openDuckDb()) {
             Map<String, Object> stats = computeStats(conn, ctx, t0);
             List<Map<String, Object>> periods = computeTimeline(conn, ctx, "month");
@@ -285,6 +380,7 @@ public class DuckDbQueryService {
             res.put("periods", periods);
             res.put("availableUnits", availableUnits);
             res.put("availableHsCodes", availableHsCodes);
+            queryCache.put(cacheKey, res);
             return res;
         } catch (SQLException e) {
             throw wrapSqlError("directory", e);
@@ -296,10 +392,15 @@ public class DuckDbQueryService {
     // =========================================================================
 
     public Map<String, Object> queryNetwork(Map<String, Object> query) {
-        return queryNetwork(query, "companies");
+        return queryNetwork(query, "companies", true);
     }
 
     public Map<String, Object> queryNetwork(Map<String, Object> query, String mode) {
+        return queryNetwork(query, mode, true);
+    }
+
+    public Map<String, Object> queryNetwork(Map<String, Object> query, String mode, boolean canViewOwnCompany) {
+        assertNotRestrictedSarvSearch(query, null, canViewOwnCompany);
         long t0 = System.nanoTime();
         String safeMode = "states".equalsIgnoreCase(mode) ? "states" : "companies";
         List<WorkbookRecord> workbooks = resolveWorkbooks(query);
@@ -314,7 +415,8 @@ public class DuckDbQueryService {
 
         String groupCol = "states".equals(safeMode) ? "exporter_state" : "indian_party";
         String role = "states".equals(safeMode) ? "state" : "indian";
-        SqlContext ctx = buildFilteredCte(workbooks, query);
+        ensureMaterialized(workbooks);
+        SqlContext ctx = buildFilteredCte(workbooks, query, canViewOwnCompany);
         try (Connection conn = openDuckDb()) {
             Map<String, Object> stats = computeStats(conn, ctx, t0);
             int totalEntities = queryScalarInt(conn,
@@ -390,6 +492,18 @@ public class DuckDbQueryService {
             String sortField,
             boolean sortDesc
     ) {
+        return queryExplorer(query, offset, limit, sortField, sortDesc, true);
+    }
+
+    public Map<String, Object> queryExplorer(
+            Map<String, Object> query,
+            int offset,
+            int limit,
+            String sortField,
+            boolean sortDesc,
+            boolean canViewOwnCompany
+    ) {
+        assertNotRestrictedSarvSearch(query, null, canViewOwnCompany);
         long t0 = System.nanoTime();
         int safeOffset = Math.max(0, offset);
         int safeLimit = Math.max(1, Math.min(limit, 500));
@@ -407,7 +521,8 @@ public class DuckDbQueryService {
             return empty;
         }
 
-        SqlContext ctx = buildFilteredCte(workbooks, query);
+        ensureMaterialized(workbooks);
+        SqlContext ctx = buildFilteredCte(workbooks, query, canViewOwnCompany);
         try (Connection conn = openDuckDb()) {
             Map<String, Object> stats = computeStats(conn, ctx, t0);
             long totalRows = ((Number) stats.get("totalRows")).longValue();
@@ -443,11 +558,16 @@ public class DuckDbQueryService {
     // =========================================================================
 
     public Map<String, Object> queryPivot(Map<String, Object> query) {
-        return queryPivot(query, null);
+        return queryPivot(query, null, true);
+    }
+
+    public Map<String, Object> queryPivot(Map<String, Object> query, Map<String, Object> specInput) {
+        return queryPivot(query, specInput, true);
     }
 
     @SuppressWarnings("unchecked")
-    public Map<String, Object> queryPivot(Map<String, Object> query, Map<String, Object> specInput) {
+    public Map<String, Object> queryPivot(Map<String, Object> query, Map<String, Object> specInput, boolean canViewOwnCompany) {
+        assertNotRestrictedSarvSearch(query, null, canViewOwnCompany);
         long t0 = System.nanoTime();
         Map<String, Object> spec = new LinkedHashMap<>();
         List<String> rawGroupBy = specInput != null && specInput.get("groupBy") instanceof List<?> l
@@ -511,7 +631,8 @@ public class DuckDbQueryService {
             groupClause.append("k").append(i);
         }
 
-        SqlContext ctx = buildFilteredCte(workbooks, query);
+        ensureMaterialized(workbooks);
+        SqlContext ctx = buildFilteredCte(workbooks, query, canViewOwnCompany);
         try (Connection conn = openDuckDb()) {
             Map<String, Object> stats = computeStats(conn, ctx, t0);
 
@@ -575,6 +696,11 @@ public class DuckDbQueryService {
     // =========================================================================
 
     public Map<String, Object> queryQuality(Map<String, Object> query) {
+        return queryQuality(query, true);
+    }
+
+    public Map<String, Object> queryQuality(Map<String, Object> query, boolean canViewOwnCompany) {
+        assertNotRestrictedSarvSearch(query, null, canViewOwnCompany);
         long t0 = System.nanoTime();
         List<WorkbookRecord> workbooks = resolveWorkbooks(query);
         if (workbooks.isEmpty()) {
@@ -590,7 +716,8 @@ public class DuckDbQueryService {
             return empty;
         }
 
-        SqlContext ctx = buildFilteredCte(workbooks, query);
+        ensureMaterialized(workbooks);
+        SqlContext ctx = buildFilteredCte(workbooks, query, canViewOwnCompany);
         try (Connection conn = openDuckDb()) {
             Map<String, Object> stats = computeStats(conn, ctx, t0);
             long totalRows = ((Number) stats.get("totalRows")).longValue();
@@ -614,16 +741,17 @@ public class DuckDbQueryService {
                 }
             }
 
-            String dupSql = ctx.cte
-                    + "SELECT COALESCE(SUM(cnt - 1), 0) AS dup_rows, COALESCE(SUM(dup_inr), 0) AS dup_inr FROM ("
-                    + "SELECT COUNT(*) AS cnt, SUM(COALESCE(total_value_inr, 0)) - MIN(COALESCE(total_value_inr, 0)) AS dup_inr "
-                    + "FROM filtered "
-                    + "GROUP BY direction, record_date, bill_no, invoice_no, hs_code, product_desc, exporter_canon, importer_canon, quantity, unit, total_value_inr "
-                    + "HAVING COUNT(*) > 1) d";
+            Map<String, Object> rawQuery = query != null ? new HashMap<>(query) : new HashMap<>();
+            rawQuery.put("excludeDuplicates", false);
+            SqlContext rawCtx = buildFilteredCte(workbooks, rawQuery, canViewOwnCompany);
+            String dupSql = rawCtx.cte
+                    + "SELECT SUM(CASE WHEN is_duplicate THEN 1 ELSE 0 END) AS dup_rows, "
+                    + "COALESCE(SUM(CASE WHEN is_duplicate THEN COALESCE(total_value_inr, 0) ELSE 0 END), 0) AS dup_inr "
+                    + "FROM filtered";
 
             long dupRows = 0;
             double dupInr = 0;
-            try (PreparedStatement ps = prepare(conn, dupSql, ctx.params);
+            try (PreparedStatement ps = prepare(conn, dupSql, rawCtx.params);
                  ResultSet rs = ps.executeQuery()) {
                 if (rs.next()) {
                     dupRows = rs.getLong("dup_rows");
@@ -631,7 +759,6 @@ public class DuckDbQueryService {
                 }
             }
 
-            List<Map<String, Object>> fieldHealth = new ArrayList<>();
             String[][] healthFields = {
                     {"record_date", "Date"},
                     {"hs_code", "HS Code"},
@@ -644,35 +771,43 @@ public class DuckDbQueryService {
                     {"currency", "Invoice Currency"},
                     {"bill_no", "Bill No."}
             };
-            for (String[] hf : healthFields) {
-                String col = hf[0];
-                String label = hf[1];
-                String fhSql = ctx.cte
-                        + "SELECT SUM(CASE WHEN " + col + " IS NOT NULL AND TRIM(CAST(" + col + " AS VARCHAR)) <> '' THEN 1 ELSE 0 END) AS filled, "
-                        + "COUNT(DISTINCT NULLIF(TRIM(CAST(" + col + " AS VARCHAR)), '')) AS dist, "
-                        + "MAX(NULLIF(TRIM(CAST(" + col + " AS VARCHAR)), '')) AS sample "
-                        + "FROM filtered";
-                try (PreparedStatement ps = prepare(conn, fhSql, ctx.params);
-                     ResultSet rs = ps.executeQuery()) {
-                    if (rs.next()) {
-                        long filled = rs.getLong("filled");
+            StringBuilder fhSql = new StringBuilder(ctx.cte).append("SELECT ");
+            for (int i = 0; i < healthFields.length; i++) {
+                String col = healthFields[i][0];
+                if (i > 0) fhSql.append(", ");
+                fhSql.append("SUM(CASE WHEN ").append(col).append(" IS NOT NULL AND TRIM(CAST(").append(col).append(" AS VARCHAR)) <> '' THEN 1 ELSE 0 END) AS f_").append(i).append(", ")
+                     .append("COUNT(DISTINCT NULLIF(TRIM(CAST(").append(col).append(" AS VARCHAR)), '')) AS d_").append(i).append(", ")
+                     .append("MAX(NULLIF(TRIM(CAST(").append(col).append(" AS VARCHAR)), '')) AS s_").append(i);
+            }
+            fhSql.append(" FROM filtered");
+
+            List<Map<String, Object>> fieldHealth = new ArrayList<>();
+            try (PreparedStatement ps = prepare(conn, fhSql.toString(), ctx.params);
+                 ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    for (int i = 0; i < healthFields.length; i++) {
+                        long filled = rs.getLong("f_" + i);
+                        String sample = rs.getString("s_" + i);
                         Map<String, Object> fh = new LinkedHashMap<>();
-                        fh.put("field", col);
-                        fh.put("label", label);
+                        fh.put("field", healthFields[i][0]);
+                        fh.put("label", healthFields[i][1]);
                         fh.put("filled", filled);
                         fh.put("blank", Math.max(0, totalRows - filled));
-                        fh.put("distinct", rs.getLong("dist"));
-                        fh.put("sample", rs.getString("sample") != null ? rs.getString("sample") : "");
+                        fh.put("distinct", rs.getLong("d_" + i));
+                        fh.put("sample", sample != null ? sample : "");
                         fieldHealth.add(fh);
                     }
                 }
             }
 
+            boolean duplicatesExcluded = boolVal(query, "excludeDuplicates", true);
             stats.put("queryMs", elapsedMs(t0));
             Map<String, Object> res = new LinkedHashMap<>();
             res.put("stats", stats);
             res.put("duplicateRowCount", dupRows);
             res.put("duplicateInrImpact", decStr(dupInr));
+            res.put("autoCleanedByDefault", true);
+            res.put("duplicatesExcluded", duplicatesExcluded);
             res.put("missingCurrencyRows", missingCurrency);
             res.put("withheldBuyerRows", withheldRows);
             res.put("unknownStateRows", unknownState);
@@ -690,6 +825,11 @@ public class DuckDbQueryService {
 
     @SuppressWarnings("unchecked")
     public Map<String, Object> queryPortfolio(Map<String, Object> query, List<Map<String, Object>> catalog) {
+        return queryPortfolio(query, catalog, true);
+    }
+
+    public Map<String, Object> queryPortfolio(Map<String, Object> query, List<Map<String, Object>> catalog, boolean canViewOwnCompany) {
+        assertNotRestrictedSarvSearch(query, null, canViewOwnCompany);
         long t0 = System.nanoTime();
         List<Map<String, Object>> activeCatalog = (catalog != null && !catalog.isEmpty())
                 ? catalog
@@ -708,7 +848,8 @@ public class DuckDbQueryService {
         // Compile aliases sorted most specific first (Intermediate first, then longest alias)
         List<CompiledAlias> compiled = compilePortfolioAliases(activeCatalog);
 
-        SqlContext ctx = buildFilteredCte(workbooks, query);
+        ensureMaterialized(workbooks);
+        SqlContext ctx = buildFilteredCte(workbooks, query, canViewOwnCompany);
         try (Connection conn = openDuckDb()) {
             Map<String, Object> stats = computeStats(conn, ctx, t0);
 
@@ -859,25 +1000,59 @@ public class DuckDbQueryService {
     // =========================================================================
 
     public Map<String, Object> queryCompetitors(Map<String, Object> query, List<String> competitorNames) {
+        return queryCompetitors(query, competitorNames, true);
+    }
+
+    public Map<String, Object> queryCompetitors(Map<String, Object> query, List<String> competitorNames, boolean canViewOwnCompany) {
+        assertNotRestrictedSarvSearch(query, competitorNames, canViewOwnCompany);
         long t0 = System.nanoTime();
-        List<String> targets = (competitorNames != null && !competitorNames.isEmpty())
-                ? competitorNames.stream().map(s -> s.trim().toUpperCase(Locale.ROOT)).toList()
-                : DEFAULT_BENCHMARK_COMPETITORS;
 
         List<WorkbookRecord> workbooks = resolveWorkbooks(query);
         if (workbooks.isEmpty()) {
             Map<String, Object> empty = new LinkedHashMap<>();
             empty.put("stats", emptyStats(0));
             empty.put("competitors", List.of());
+            empty.put("discoveredExporters", List.of());
+            empty.put("sharedBuyers", List.of());
             empty.put("countryGaps", List.of());
             empty.put("flowNodes", List.of());
             empty.put("flowLinks", List.of());
             return empty;
         }
 
-        SqlContext ctx = buildFilteredCte(workbooks, query);
+        ensureMaterialized(workbooks);
+        SqlContext ctx = buildFilteredCte(workbooks, query, canViewOwnCompany);
         try (Connection conn = openDuckDb()) {
             Map<String, Object> stats = computeStats(conn, ctx, t0);
+
+            List<String> discovered = new ArrayList<>();
+            String topExpSql = ctx.cte
+                    + "SELECT indian_party, COALESCE(SUM(total_value_inr), 0) AS inr "
+                    + "FROM filtered WHERE indian_party IS NOT NULL AND TRIM(indian_party) <> '' "
+                    + "GROUP BY indian_party ORDER BY inr DESC LIMIT 30";
+            LinkedHashSet<String> groupedTop = new LinkedHashSet<>();
+            try (PreparedStatement ps = prepare(conn, topExpSql, ctx.params);
+                 ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    String g = CanonicalSchema.getCompetitorGroup(safeStr(rs.getString("indian_party"))).toUpperCase(Locale.ROOT);
+                    if (!g.isEmpty() && (canViewOwnCompany || !isSarvTerm(g))) {
+                        groupedTop.add(g);
+                    }
+                    if (groupedTop.size() >= 15) break;
+                }
+            }
+            discovered.addAll(groupedTop);
+
+            List<String> targets;
+            if (competitorNames != null && !competitorNames.isEmpty()) {
+                targets = competitorNames.stream()
+                        .filter(s -> s != null && !s.isBlank())
+                        .map(s -> CanonicalSchema.getCompetitorGroup(s.trim()).toUpperCase(Locale.ROOT))
+                        .distinct()
+                        .toList();
+            } else {
+                targets = discovered.stream().limit(8).toList();
+            }
 
             Map<String, CompetitorAccum> compMap = new LinkedHashMap<>();
             for (String t : targets) {
@@ -954,8 +1129,37 @@ public class DuckDbQueryService {
                 }
             }
 
+            Map<String, Set<String>> buyerToComps = new HashMap<>();
+            for (CompetitorAccum acc : compMap.values()) {
+                for (String b : acc.buyers) {
+                    buyerToComps.computeIfAbsent(b, k -> new LinkedHashSet<>()).add(acc.canonicalName);
+                }
+            }
+            List<Map<String, Object>> sharedBuyers = buyerToComps.entrySet().stream()
+                    .filter(e -> e.getValue().size() >= 2)
+                    .sorted((a, b) -> Integer.compare(b.getValue().size(), a.getValue().size()))
+                    .limit(25)
+                    .map(e -> {
+                        Map<String, Object> m = new LinkedHashMap<>();
+                        m.put("buyer", e.getKey());
+                        m.put("competitors", List.copyOf(e.getValue()));
+                        m.put("competitorCount", e.getValue().size());
+                        return m;
+                    })
+                    .toList();
+
             List<Map<String, Object>> competitors = compMap.values().stream()
-                    .map(CompetitorAccum::toMap)
+                    .map(acc -> {
+                        Map<String, Object> m = acc.toMap();
+                        int sharedCount = 0;
+                        for (String b : acc.buyers) {
+                            Set<String> s = buyerToComps.get(b);
+                            if (s != null && s.size() >= 2) sharedCount++;
+                        }
+                        m.put("sharedBuyersCount", sharedCount);
+                        m.put("exclusiveBuyersCount", Math.max(0, acc.buyers.size() - sharedCount));
+                        return m;
+                    })
                     .toList();
 
             List<Map<String, Object>> countryGaps = countrySarvVsComp.entrySet().stream()
@@ -1006,6 +1210,8 @@ public class DuckDbQueryService {
             Map<String, Object> res = new LinkedHashMap<>();
             res.put("stats", stats);
             res.put("competitors", competitors);
+            res.put("discoveredExporters", discovered);
+            res.put("sharedBuyers", sharedBuyers);
             res.put("countryGaps", countryGaps);
             res.put("flowNodes", flowNodes);
             res.put("flowLinks", flowLinks);
@@ -1020,13 +1226,18 @@ public class DuckDbQueryService {
     // =========================================================================
 
     public Map<String, Object> queryRowDetail(String workbookId, int rowIdx) {
+        return queryRowDetail(workbookId, rowIdx, true);
+    }
+
+    public Map<String, Object> queryRowDetail(String workbookId, int rowIdx, boolean canViewOwnCompany) {
         WorkbookRecord wb = workbookRepository.findById(workbookId)
                 .orElseThrow(() -> AtlasException.notFound("Workbook not found: " + workbookId));
         if (wb.parquetPath() == null || !Files.exists(Path.of(wb.parquetPath()))) {
             throw AtlasException.notFound("Parquet data file missing for workbook: " + workbookId);
         }
 
-        SqlContext ctx = buildFilteredCte(List.of(wb), Map.of());
+        ensureMaterialized(List.of(wb));
+        SqlContext ctx = buildFilteredCte(List.of(wb), Map.of("excludeDuplicates", false), true);
         String sql = ctx.cte + "SELECT * FROM filtered WHERE row_idx = ? LIMIT 1";
         List<Object> params = new ArrayList<>(ctx.params);
         params.add(rowIdx);
@@ -1035,6 +1246,14 @@ public class DuckDbQueryService {
              PreparedStatement ps = prepare(conn, sql, params);
              ResultSet rs = ps.executeQuery()) {
             if (rs.next()) {
+                boolean isSarv = false;
+                try {
+                    isSarv = rs.getBoolean("is_sarv");
+                } catch (SQLException ignored) {
+                }
+                if (!canViewOwnCompany && isSarv) {
+                    throw AtlasException.restrictedCompanyData();
+                }
                 return mapTradeRow(rs);
             }
             throw AtlasException.notFound("Trade row " + rowIdx + " not found in workbook " + workbookId);
@@ -1048,6 +1267,11 @@ public class DuckDbQueryService {
     // =========================================================================
 
     public void exportCsv(Map<String, Object> query, OutputStream out) {
+        exportCsv(query, out, true);
+    }
+
+    public void exportCsv(Map<String, Object> query, OutputStream out, boolean canViewOwnCompany) {
+        assertNotRestrictedSarvSearch(query, null, canViewOwnCompany);
         List<WorkbookRecord> workbooks = resolveWorkbooks(query);
         String[] headers = {
                 "Date", "Direction", "Chapter", "Bill No", "HS Code", "Product Description",
@@ -1065,7 +1289,8 @@ public class DuckDbQueryService {
                 return;
             }
 
-            SqlContext ctx = buildFilteredCte(workbooks, query);
+            ensureMaterialized(workbooks);
+        SqlContext ctx = buildFilteredCte(workbooks, query, canViewOwnCompany);
             String sql = ctx.cte + "SELECT record_date, direction, chapter, bill_no, hs_code, product_desc, "
                     + "material_class, indian_party, exporter_state, foreign_party, partner_country, "
                     + "region, indian_port, foreign_port, mode, quantity, unit, qty_kg, "
@@ -1093,6 +1318,11 @@ public class DuckDbQueryService {
     }
 
     public void exportXlsx(Map<String, Object> query, OutputStream out) {
+        exportXlsx(query, out, true);
+    }
+
+    public void exportXlsx(Map<String, Object> query, OutputStream out, boolean canViewOwnCompany) {
+        assertNotRestrictedSarvSearch(query, null, canViewOwnCompany);
         List<WorkbookRecord> workbooks = resolveWorkbooks(query);
         String[] headers = {
                 "Date", "Direction", "Chapter", "Bill No", "HS Code", "Product Description",
@@ -1107,7 +1337,8 @@ public class DuckDbQueryService {
             }
 
             if (!workbooks.isEmpty()) {
-                SqlContext ctx = buildFilteredCte(workbooks, query);
+                ensureMaterialized(workbooks);
+        SqlContext ctx = buildFilteredCte(workbooks, query, canViewOwnCompany);
                 String sql = ctx.cte + "SELECT record_date, direction, chapter, bill_no, hs_code, product_desc, "
                         + "material_class, indian_party, exporter_state, foreign_party, partner_country, "
                         + "quantity, unit, qty_kg, currency, total_value_usd, total_value_inr "
@@ -1150,7 +1381,124 @@ public class DuckDbQueryService {
     // =========================================================================
 
     private Connection openDuckDb() throws SQLException {
-        return DriverManager.getConnection("jdbc:duckdb:");
+        DuckDBConnection root = sharedConn;
+        if (root == null || root.isClosed()) {
+            engineLock.writeLock().lock();
+            try {
+                if (sharedConn == null || sharedConn.isClosed()) {
+                    DuckDBConnection conn = (DuckDBConnection) DriverManager.getConnection("jdbc:duckdb:");
+                    try (var st = conn.createStatement()) {
+                        st.execute("SET threads=4");
+                        st.execute("SET memory_limit='2GB'");
+                        st.execute("SET preserve_insertion_order=false");
+                    }
+                    sharedConn = conn;
+                    materializedSignature = null;
+                }
+                root = sharedConn;
+            } finally {
+                engineLock.writeLock().unlock();
+            }
+        }
+        return root.duplicate();
+    }
+
+    private void ensureMaterialized(List<WorkbookRecord> workbooks) {
+        if (workbooks == null || workbooks.isEmpty()) return;
+        List<WorkbookRecord> allActive = workbookRepository.findActive().stream()
+                .filter(wb -> wb.parquetPath() != null && Files.exists(Path.of(wb.parquetPath())))
+                .toList();
+        List<WorkbookRecord> source = allActive.isEmpty() ? workbooks : allActive;
+
+        StringBuilder sig = new StringBuilder();
+        for (WorkbookRecord wb : source) {
+            sig.append(wb.id()).append(':').append(wb.parquetPath()).append('|');
+        }
+        String signature = sig.toString();
+        if (signature.equals(materializedSignature)) {
+            return;
+        }
+
+        engineLock.writeLock().lock();
+        try {
+            if (signature.equals(materializedSignature)) {
+                return;
+            }
+            StringBuilder parquetList = new StringBuilder("[");
+            for (int i = 0; i < source.size(); i++) {
+                if (i > 0) parquetList.append(", ");
+                String p = Path.of(source.get(i).parquetPath()).toAbsolutePath().normalize().toString().replace("'", "''");
+                parquetList.append('\'').append(p).append('\'');
+            }
+            parquetList.append(']');
+
+            String portStateCase =
+                    "CASE "
+                    + "WHEN exporter_state IS NOT NULL AND TRIM(exporter_state) <> '' AND UPPER(TRIM(exporter_state)) <> 'UNKNOWN' THEN exporter_state "
+                    + "WHEN UPPER(COALESCE(indian_port, '')) SIMILAR TO '.*(NHAVA|JNPT|SAHAR|MUMBAI|BOMBAY|PUNE|TALEGAON|NAGPUR|MULUND|BHIWANDI|DHIGI|JAIGARH|JNCH).*' THEN 'Maharashtra' "
+                    + "WHEN UPPER(COALESCE(indian_port, '')) SIMILAR TO '.*(MUNDRA|AHMEDABAD|ANKLESHWAR|HAZIRA|KANDLA|PIPAVAV|SURAT|VADODARA|BARODA|SABARMATI|DAHEJ|SANAND|SACHIN).*' THEN 'Gujarat' "
+                    + "WHEN UPPER(COALESCE(indian_port, '')) SIMILAR TO '.*(HYDERABAD|SHAMSHABAD|SANATHNAGAR|THIMMAPUR|RGIA).*' THEN 'Telangana' "
+                    + "WHEN UPPER(COALESCE(indian_port, '')) SIMILAR TO '.*(VIZAG|VISAKHAPATNAM|KRISHNAPATNAM|KAKINADA|GANGAVARAM).*' THEN 'Andhra Pradesh' "
+                    + "WHEN UPPER(COALESCE(indian_port, '')) SIMILAR TO '.*(CHENNAI|ENNORE|KATTUPALLI|TUTICORIN|COIMBATORE|TIRUPUR|HOSUR|KAMARAJAR).*' THEN 'Tamil Nadu' "
+                    + "WHEN UPPER(COALESCE(indian_port, '')) SIMILAR TO '.*(BANGALORE|BENGALURU|MANGALORE|WHITEFIELD|DEVANAHALLI).*' THEN 'Karnataka' "
+                    + "WHEN UPPER(COALESCE(indian_port, '')) SIMILAR TO '.*(DELHI|TUGHLAKABAD|PATPARGANJ|IGI|PALAM).*' THEN 'Delhi' "
+                    + "WHEN UPPER(COALESCE(indian_port, '')) SIMILAR TO '.*(DADRI|NOIDA|LONI|MORADABAD|KANPUR|AGRA|GARHI|PANKI).*' THEN 'Uttar Pradesh' "
+                    + "WHEN UPPER(COALESCE(indian_port, '')) SIMILAR TO '.*(FARIDABAD|GURGAON|GURUGRAM|BALLABHGARH|PANIPAT|SONIPAT|REWARI|PATLI|PIYALA).*' THEN 'Haryana' "
+                    + "WHEN UPPER(COALESCE(indian_port, '')) SIMILAR TO '.*(LUDHIANA|AMRITSAR|SAHNEWAL|CHHEHARTA|DHANDARI).*' THEN 'Punjab' "
+                    + "WHEN UPPER(COALESCE(indian_port, '')) SIMILAR TO '.*(KOLKATA|HALDIA|CALCUTTA|PETRAPOLE|DUM DUM).*' THEN 'West Bengal' "
+                    + "WHEN UPPER(COALESCE(indian_port, '')) SIMILAR TO '.*(COCHIN|KOCHI|TRIVANDRUM|CALICUT|VALLARPADAM).*' THEN 'Kerala' "
+                    + "WHEN UPPER(COALESCE(indian_port, '')) SIMILAR TO '.*(PITHAMPUR|INDORE|MANDIDEEP|DHANNAD).*' THEN 'Madhya Pradesh' "
+                    + "WHEN UPPER(COALESCE(indian_port, '')) SIMILAR TO '.*(JAIPUR|JODHPUR|BHIWADI|KOTA|KANAKPURA).*' THEN 'Rajasthan' "
+                    + "WHEN UPPER(COALESCE(indian_port, '')) SIMILAR TO '.*(PARADIP|DHAMRA|BHUBANESWAR).*' THEN 'Odisha' "
+                    + "WHEN UPPER(COALESCE(indian_port, '')) SIMILAR TO '.*(MORMUGAO|GOA|DABOLIM).*' THEN 'Goa' "
+                    + "WHEN UPPER(COALESCE(indian_port, '')) SIMILAR TO '.*(BADDI|SOLAN|PARWANOO|SHIMLA).*' THEN 'Himachal Pradesh' "
+                    + "WHEN UPPER(COALESCE(indian_port, '')) SIMILAR TO '.*(PANTNAGAR|KASHIPUR|HARIDWAR|DEHRADUN).*' THEN 'Uttarakhand' "
+                    + "ELSE 'Unknown' END";
+
+            String cleanImporterExpr = "TRIM(COALESCE(importer_canon, ''), ' ''\"`\t\r\n')";
+            String cleanExporterExpr = "TRIM(COALESCE(exporter_canon, ''), ' ''\"`\t\r\n')";
+            String withheldExpr = "(COALESCE(is_withheld_buyer, false) OR regexp_matches(UPPER(" + cleanImporterExpr + "), '(^|\\b)(TO\\s+THE\\s+(ORDER|RODER|ODER)|TO\\s+ORDER|ORDER\\s+OF|CONSIGNEE\\s+NOT|WITHHELD|NOT\\s+AVAILABLE)(\\b|$)'))";
+
+            String sql = "CREATE OR REPLACE TABLE active_trades AS "
+                    + "WITH raw_data AS (SELECT * FROM read_parquet(" + parquetList + ", union_by_name=true)), "
+                    + "cleaned AS (SELECT * EXCLUDE (exporter_state, is_withheld_buyer), "
+                    + portStateCase + " AS exporter_state, "
+                    + withheldExpr + " AS is_withheld_buyer, "
+                    + "CASE WHEN direction = 'EXPORT' THEN " + cleanExporterExpr + " ELSE " + cleanImporterExpr + " END AS indian_party, "
+                    + "CASE WHEN direction = 'EXPORT' THEN CASE WHEN " + withheldExpr + " THEN 'TO THE ORDER (WITHHELD)' ELSE " + cleanImporterExpr + " END ELSE " + cleanExporterExpr + " END AS foreign_party, "
+                    + "CASE WHEN length(hs_code) >= 4 THEN substr(hs_code, 1, 4) ELSE hs_code END AS hs4, "
+                    + "CASE WHEN length(record_date) >= 4 THEN try_cast(substr(record_date, 1, 4) AS INTEGER) ELSE NULL END AS yr, "
+                    + "(UPPER(COALESCE(exporter_canon, '')) LIKE '%SARV%' OR UPPER(COALESCE(importer_canon, '')) LIKE '%SARV%' "
+                    + " OR UPPER(COALESCE(exporter_raw, '')) LIKE '%SARV%' OR UPPER(COALESCE(importer_raw, '')) LIKE '%SARV%') AS is_sarv, "
+                    + "(ROW_NUMBER() OVER (PARTITION BY direction, record_date, bill_no, invoice_no, hs_code, product_desc, exporter_canon, importer_canon, quantity, unit, total_value_inr ORDER BY workbook_id, row_idx) > 1) AS is_duplicate "
+                    + "FROM raw_data) "
+                    + "SELECT *, "
+                    + "LOWER(CONCAT_WS(' ', COALESCE(product_desc, ''), COALESCE(indian_party, ''), COALESCE(foreign_party, ''), COALESCE(partner_country, ''), COALESCE(hs_code, ''), COALESCE(bill_no, ''), COALESCE(exporter_state, ''))) AS search_text "
+                    + "FROM cleaned "
+                    + "ORDER BY direction, ym, partner_country, exporter_canon, hs_code";
+
+            try (Connection conn = openDuckDb();
+                 var st = conn.createStatement()) {
+                long t0 = System.nanoTime();
+                st.execute(sql);
+                materializedSignature = signature;
+                queryCache.clear();
+                log.info("Materialized active_trades ({} workbooks) in {} ms", source.size(), elapsedMs(t0));
+            } catch (SQLException e) {
+                throw wrapSqlError("materialize", e);
+            }
+        } finally {
+            engineLock.writeLock().unlock();
+        }
+    }
+
+    private String buildCacheKey(String kind, String extra, boolean canViewOwnCompany, List<WorkbookRecord> workbooks, Map<String, Object> query) {
+        StringBuilder sb = new StringBuilder(kind).append('|').append(extra).append('|').append(canViewOwnCompany).append('|');
+        for (WorkbookRecord wb : workbooks) {
+            sb.append(wb.id()).append(',');
+        }
+        sb.append('|').append(query != null ? query.toString() : "");
+        return sb.toString();
     }
 
     private List<WorkbookRecord> resolveWorkbooks(Map<String, Object> query) {
@@ -1180,32 +1528,27 @@ public class DuckDbQueryService {
     }
 
     @SuppressWarnings("unchecked")
-    private SqlContext buildFilteredCte(List<WorkbookRecord> workbooks, Map<String, Object> query) {
-        StringBuilder parquetList = new StringBuilder("[");
-        for (int i = 0; i < workbooks.size(); i++) {
-            if (i > 0) parquetList.append(", ");
-            String p = Path.of(workbooks.get(i).parquetPath()).toAbsolutePath().normalize().toString().replace("'", "''");
-            parquetList.append('\'').append(p).append('\'');
-        }
-        parquetList.append(']');
-
-        boolean excludeDups = boolVal(query, "excludeDuplicates", false);
-
-        StringBuilder cte = new StringBuilder();
-        cte.append("WITH raw_data AS (SELECT * FROM read_parquet(").append(parquetList).append(", union_by_name=true)), ");
-        cte.append("base AS (SELECT *, ")
-                .append("CASE WHEN direction = 'EXPORT' THEN exporter_canon ELSE importer_canon END AS indian_party, ")
-                .append("CASE WHEN direction = 'EXPORT' THEN CASE WHEN is_withheld_buyer THEN 'TO THE ORDER (WITHHELD)' ELSE importer_canon END ELSE exporter_canon END AS foreign_party, ")
-                .append("CASE WHEN length(hs_code) >= 4 THEN substr(hs_code, 1, 4) ELSE hs_code END AS hs4, ")
-                .append("CASE WHEN length(record_date) >= 4 THEN try_cast(substr(record_date, 1, 4) AS INTEGER) ELSE NULL END AS yr ")
-                .append("FROM raw_data");
-        if (excludeDups) {
-            cte.append(" QUALIFY ROW_NUMBER() OVER (PARTITION BY direction, record_date, bill_no, invoice_no, hs_code, product_desc, exporter_canon, importer_canon, quantity, unit, total_value_inr ORDER BY workbook_id, row_idx) = 1");
-        }
-        cte.append("), ");
+    private SqlContext buildFilteredCte(List<WorkbookRecord> workbooks, Map<String, Object> query, boolean canViewOwnCompany) {
+        boolean excludeDups = boolVal(query, "excludeDuplicates", true);
 
         List<String> clauses = new ArrayList<>();
         List<Object> params = new ArrayList<>();
+
+        if (workbooks != null && !workbooks.isEmpty()) {
+            String placeholders = String.join(", ", Collections.nCopies(workbooks.size(), "?"));
+            clauses.add("workbook_id IN (" + placeholders + ")");
+            for (WorkbookRecord wb : workbooks) {
+                params.add(wb.id());
+            }
+        }
+        if (excludeDups) {
+            clauses.add("NOT is_duplicate");
+        }
+        if (!canViewOwnCompany) {
+            clauses.add("NOT is_sarv");
+        }
+
+        StringBuilder cte = new StringBuilder("WITH ");
 
         if (query != null) {
             String direction = strVal(query, "direction", "ALL");
@@ -1302,7 +1645,7 @@ public class DuckDbQueryService {
             }
         }
 
-        cte.append("filtered AS (SELECT * FROM base");
+        cte.append("filtered AS (SELECT * FROM active_trades");
         if (!clauses.isEmpty()) {
             cte.append(" WHERE ").append(String.join(" AND ", clauses));
         }
@@ -1318,33 +1661,40 @@ public class DuckDbQueryService {
             List<String> clauses,
             List<Object> params
     ) {
+        boolean isAllScope = scope == null || scope.isBlank() || "all".equals(scope);
         String targetExpr = switch (scope == null ? "all" : scope) {
-            case "productDesc" -> "COALESCE(product_desc, '')";
-            case "indianParty" -> "COALESCE(indian_party, '')";
-            case "foreignParty" -> "COALESCE(foreign_party, '')";
-            case "partnerCountry" -> "COALESCE(partner_country, '')";
-            case "hsCode" -> "COALESCE(hs_code, '')";
-            case "billNo" -> "COALESCE(bill_no, '')";
-            default -> "CONCAT_WS(' ', COALESCE(product_desc, ''), COALESCE(indian_party, ''), COALESCE(foreign_party, ''), COALESCE(partner_country, ''), COALESCE(hs_code, ''), COALESCE(bill_no, ''), COALESCE(exporter_state, ''))";
+            case "productDesc" -> "LOWER(COALESCE(product_desc, ''))";
+            case "indianParty" -> "LOWER(COALESCE(indian_party, ''))";
+            case "foreignParty" -> "LOWER(COALESCE(foreign_party, ''))";
+            case "partnerCountry" -> "LOWER(COALESCE(partner_country, ''))";
+            case "hsCode" -> "LOWER(COALESCE(hs_code, ''))";
+            case "billNo" -> "LOWER(COALESCE(bill_no, ''))";
+            default -> "search_text";
         };
 
         String mode = searchMode == null ? "smart" : searchMode.toLowerCase(Locale.ROOT);
+        String qLower = q.toLowerCase(Locale.ROOT);
         if ("exact".equals(mode)) {
-            clauses.add("UPPER(" + targetExpr + ") = UPPER(?)");
-            params.add(q);
+            if (isAllScope) {
+                clauses.add("contains(search_text, ?)");
+                params.add(qLower);
+            } else {
+                clauses.add(targetExpr + " = ?");
+                params.add(qLower);
+            }
         } else if ("phrase".equals(mode)) {
-            clauses.add(targetExpr + " ILIKE ?");
-            params.add("%" + q + "%");
+            clauses.add("contains(" + targetExpr + ", ?)");
+            params.add(qLower);
         } else if ("regex".equals(mode)) {
             clauses.add("regexp_matches(" + targetExpr + ", ?, 'i')");
             params.add(q);
         } else {
-            String[] tokens = q.split("\\s+");
+            String[] tokens = qLower.split("\\s+");
             List<String> tokenClauses = new ArrayList<>();
             for (String tok : tokens) {
                 if (tok.isBlank()) continue;
-                tokenClauses.add(targetExpr + " ILIKE ?");
-                params.add("%" + tok + "%");
+                tokenClauses.add("contains(" + targetExpr + ", ?)");
+                params.add(tok);
             }
             if (!tokenClauses.isEmpty()) {
                 String joiner = "any".equals(mode) ? " OR " : " AND ";

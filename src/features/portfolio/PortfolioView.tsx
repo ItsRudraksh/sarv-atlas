@@ -55,6 +55,8 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { CountryFlag } from '@/components/ui/CountryFlag'
 import { EmptyState } from '@/components/ui/EmptyState'
+import { AccessRestrictedState } from '@/components/ui/AccessRestrictedState'
+import { QueryProgressBar } from '@/components/ui/QueryProgressBar'
 
 const CATEGORIES: ('All' | PortfolioCategory)[] = [
   'All',
@@ -68,12 +70,14 @@ const CATEGORIES: ('All' | PortfolioCategory)[] = [
 type CrossSellFilter = 'all' | 'sarv' | 'competitor_only'
 
 export function PortfolioView() {
-  const { data, loading, error, refresh } = usePortfolioQuery()
+  const { data, loading, isFetching, error, restricted, refresh } = usePortfolioQuery()
+  const resetQuery = useAtlasStore((s) => s.resetQuery)
   const currencyMode = useAtlasStore((s) => s.currencyMode)
   const setQuery = useAtlasStore((s) => s.setQuery)
   const setView = useAtlasStore((s) => s.setView)
   const updateProductAliases = useAtlasStore((s) => s.updateProductAliases)
   const addPortfolioProduct = useAtlasStore((s) => s.addPortfolioProduct)
+  const portfolioCatalog = useAtlasStore((s) => s.portfolioCatalog)
   const resetPortfolioCatalog = useAtlasStore((s) => s.resetPortfolioCatalog)
 
   const fmt = useFormatters()
@@ -249,7 +253,7 @@ export function PortfolioView() {
   const handleResetCatalog = async () => {
     try {
       await resetPortfolioCatalog()
-      toast.success('Reset Portfolio Catalog to Sarv Biolabs 33-product defaults')
+      toast.success('Reset Portfolio Catalog to Sarv Biolabs default catalog')
       refresh()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to reset catalog')
@@ -276,6 +280,9 @@ export function PortfolioView() {
     setView('explorer')
   }
 
+  if (restricted) {
+    return <AccessRestrictedState message={error} onReset={resetQuery} />
+  }
   if (error) {
     return (
       <div className="rounded-xl border border-danger/30 bg-danger-soft px-4 py-3 text-xs text-danger">
@@ -293,7 +300,7 @@ export function PortfolioView() {
             Sarv Biolabs Portfolio Hub
           </h1>
           <p className="text-xs text-ink-muted">
-            33-product API &amp; intermediate catalog intelligence, market share, and 1-click
+            {portfolioCatalog.length}-product API &amp; intermediate catalog intelligence, market share, and 1-click
             cross-sell leads.
           </p>
         </div>
@@ -314,10 +321,11 @@ export function PortfolioView() {
         </div>
       </div>
 
+      <QueryProgressBar active={isFetching} />
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
         <KpiCard
           label="Active Portfolio Products"
-          value={`${kpis.activeProducts} / ${kpis.totalProducts || 33}`}
+          value={`${kpis.activeProducts} / ${kpis.totalProducts || portfolioCatalog.length}`}
           sub="Matched in current scope"
           loading={loading && !data}
         />

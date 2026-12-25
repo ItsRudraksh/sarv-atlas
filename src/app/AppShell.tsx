@@ -644,11 +644,11 @@ function ActiveFilterBar() {
       onClear: () => setQuery({ dateStart: '', dateEnd: '' }),
     })
   }
-  if (query.excludeDuplicates) {
+  if (!query.excludeDuplicates) {
     pills.push({
-      key: 'dedup',
-      label: 'Duplicates excluded',
-      onClear: () => setQuery({ excludeDuplicates: false }),
+      key: 'dedup-off',
+      label: 'Raw duplicates included (click × to re-enable auto-clean)',
+      onClear: () => setQuery({ excludeDuplicates: true }),
     })
   }
   for (const f of query.filters) {

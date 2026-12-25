@@ -25,12 +25,24 @@ public class AtlasException extends RuntimeException {
         return new AtlasException(HttpStatus.BAD_REQUEST, "BAD_REQUEST", message);
     }
 
+    public static AtlasException payloadTooLarge(String message) {
+        return new AtlasException(HttpStatus.PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE", message);
+    }
+
     public static AtlasException unauthorized(String message) {
         return new AtlasException(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", message);
     }
 
     public static AtlasException forbidden(String message) {
         return new AtlasException(HttpStatus.FORBIDDEN, "FORBIDDEN", message);
+    }
+
+    public static AtlasException restrictedCompanyData() {
+        return new AtlasException(
+                HttpStatus.FORBIDDEN,
+                "RESTRICTED_COMPANY_DATA",
+                "Access Restricted — Sarv Biolabs internal sales data requires authorization."
+        );
     }
 
     public static AtlasException featureDisabled(String featureKey) {

@@ -21,6 +21,8 @@ import {
 } from '@/components/ui/table'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState } from '@/components/ui/EmptyState'
+import { AccessRestrictedState } from '@/components/ui/AccessRestrictedState'
+import { QueryProgressBar } from '@/components/ui/QueryProgressBar'
 
 type PivotDim = PivotSpec['groupBy'][number]
 
@@ -68,7 +70,7 @@ export function PivotView() {
   const exporting = useAtlasStore((s) => s.exporting)
   const currencyMode = useAtlasStore((s) => s.currencyMode)
 
-  const { data, loading, error } = usePivotQuery()
+  const { data, loading, isFetching, error, restricted } = usePivotQuery()
   const fmt = useFormatters()
 
   const primaryDim: PivotDim = pivotSpec.groupBy[0] ?? 'partnerCountry'

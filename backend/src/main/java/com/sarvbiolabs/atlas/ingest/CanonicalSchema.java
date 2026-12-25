@@ -76,9 +76,11 @@ public final class CanonicalSchema {
     private static final Pattern LLP = Pattern.compile("\\bL\\.L\\.P\\.?$", Pattern.CASE_INSENSITIVE);
 
     private static final Pattern WITHHELD_RE = Pattern.compile(
-            "^(M\\s*/\\s*S\\.?\\s*)?TO[\\s-]+(THE[\\s-]+)?ORDER\\b",
+            "^(?:M\\s*/\\s*S\\.?\\s*)?(?:TO[\\s-]+(?:THE[\\s-]+)?(?:ORDER|RODER|ORDR|ODER|OREDR)|(?:THE[\\s-]+)?(?:ORDER|RODER|ORDR|ODER|OREDR)\\s+OF|TO\\s*ORDER)\\b",
             Pattern.CASE_INSENSITIVE
     );
+    private static final Pattern LEADING_TRAILING_QUOTES = Pattern.compile("^[\'\"\u2018\u2019\u201C\u201D`]+|[\'\"\u2018\u2019\u201C\u201D`]+$");
+    private static final Pattern PIN_CODE_RE = Pattern.compile("(?<!\\d)([1-8]\\d{2})[\\s-]?(\\d{3})(?!\\d)");
 
     private static final Pattern DERIVED_SHEET_RE = Pattern.compile(
             "\\b(detail|summary|pivot|thio|colchicine|colc\\d*|hyoscine|hyosicine|country\\s*(wise|hbb|col|thio))\\b",
@@ -290,9 +292,10 @@ public final class CanonicalSchema {
         if (val instanceof BigDecimal bd) {
             s = bd.stripTrailingZeros().toPlainString();
         } else {
-            s = String.valueOf(val).trim();
+            s = String.valueOf(val).replace('\u00A0', ' ').replace("\u200B", "").trim();
+            s = LEADING_TRAILING_QUOTES.matcher(s).replaceAll("").trim();
         }
-        if (NA_TOKENS.contains(s.toLowerCase(Locale.ROOT))) {
+        if (s.isEmpty() || NA_TOKENS.contains(s.toLowerCase(Locale.ROOT))) {
             return "";
         }
         return MULTI_SPACE.matcher(s).replaceAll(" ");
@@ -374,7 +377,8 @@ public final class CanonicalSchema {
         if (raw == null || raw.isBlank()) {
             return "";
         }
-        String s = MULTI_SPACE.matcher(raw.trim().toUpperCase(Locale.ROOT)).replaceAll(" ");
+        String cleaned = raw.trim().replaceAll("^['\"`\\s]+|['\"`\\s]+$", "");
+        String s = MULTI_SPACE.matcher(cleaned.toUpperCase(Locale.ROOT)).replaceAll(" ");
         if (s.isEmpty()) {
             return "";
         }
@@ -401,43 +405,123 @@ public final class CanonicalSchema {
         if (raw == null || raw.isBlank()) {
             return true;
         }
-        return WITHHELD_RE.matcher(raw.trim()).find();
+        String cleaned = LEADING_TRAILING_QUOTES.matcher(raw.trim()).replaceAll("").trim();
+        if (cleaned.isEmpty() || NA_TOKENS.contains(cleaned.toLowerCase(Locale.ROOT))) {
+            return true;
+        }
+        return WITHHELD_RE.matcher(cleaned).find();
     }
 
-    public static String extractIndianState(String addr) {
-        if (addr == null || addr.isBlank()) {
-            return "State unknown";
-        }
-        String upper = (addr.length() > 1024 ? addr.substring(0, 1024) : addr).toUpperCase(Locale.ROOT);
+    private static final String[][] EXTRA_PHARMA_HUBS = {
+            {"BOISAR", "Maharashtra"}, {"TARAPUR", "Maharashtra"}, {"WALUJ", "Maharashtra"},
+            {"NAGPUR", "Maharashtra"}, {"AHMEDNAGAR", "Maharashtra"}, {"AMBERNATH", "Maharashtra"},
+            {"DOMBIVLI", "Maharashtra"}, {"PANVEL", "Maharashtra"}, {"ROHA", "Maharashtra"},
+            {"PANOLI", "Gujarat"}, {"DAHEJ", "Gujarat"}, {"VALSAD", "Gujarat"},
+            {"SANAND", "Gujarat"}, {"RAJKOT", "Gujarat"}, {"MORBI", "Gujarat"},
+            {"SARIGAM", "Gujarat"}, {"JAMNAGAR", "Gujarat"}, {"BHARUCH", "Gujarat"},
+            {"PITHAMPUR", "Madhya Pradesh"}, {"DEWAS", "Madhya Pradesh"}, {"MANDIDEEP", "Madhya Pradesh"},
+            {"NEEMRANA", "Rajasthan"}, {"BHIWADI", "Rajasthan"}, {"ALWAR", "Rajasthan"},
+            {"PARWANOO", "Himachal Pradesh"}, {"NALAGARH", "Himachal Pradesh"},
+            {"KALA AMB", "Himachal Pradesh"}, {"PAONTA SAHIB", "Himachal Pradesh"}, {"UNA", "Himachal Pradesh"},
+            {"JEEDIMETLA", "Telangana"}, {"BOLARUM", "Telangana"}, {"PATANCHERU", "Telangana"},
+            {"PASHAMYLARAM", "Telangana"}, {"KAZIPALLI", "Telangana"}, {"BONTHAPALLY", "Telangana"},
+            {"SANGAREDDY", "Telangana"}, {"MEDCHAL", "Telangana"}, {"SHAMIRPET", "Telangana"},
+            {"GUMMIDIPOONDI", "Tamil Nadu"}, {"HOSUR", "Tamil Nadu"}, {"SIPCOT", "Tamil Nadu"},
+            {"MADURAI", "Tamil Nadu"}, {"CUDDALORE", "Tamil Nadu"},
+            {"MYSURU", "Karnataka"}, {"MYSORE", "Karnataka"}, {"MANGALURU", "Karnataka"}, {"MANGALORE", "Karnataka"},
+            {"PEENYA", "Karnataka"}, {"JIGANI", "Karnataka"}, {"BOMMASANDRA", "Karnataka"}
+    };
 
-        for (String[] pair : STATE_KEYWORDS) {
-            if (containsWholePhrase(upper, pair[0])) {
-                return pair[1];
+    private static final String[][] PORT_STATE_KEYWORDS = {
+            {"NHAVA SHEVA", "Maharashtra"}, {"JNPT", "Maharashtra"}, {"SAHAR", "Maharashtra"},
+            {"MUMBAI", "Maharashtra"}, {"BOMBAY", "Maharashtra"}, {"PUNE", "Maharashtra"},
+            {"NAGPUR", "Maharashtra"}, {"TALEGAON", "Maharashtra"}, {"JAIGARH", "Maharashtra"},
+            {"INNSA", "Maharashtra"}, {"INBOM", "Maharashtra"}, {"INPNQ", "Maharashtra"},
+            {"MUNDRA", "Gujarat"}, {"HAZIRA", "Gujarat"}, {"PIPAVAV", "Gujarat"},
+            {"KANDLA", "Gujarat"}, {"AHMEDABAD", "Gujarat"}, {"ANKLESHWAR", "Gujarat"},
+            {"SURAT", "Gujarat"}, {"VADODARA", "Gujarat"}, {"SACHIN", "Gujarat"},
+            {"SANAND", "Gujarat"}, {"KHODIYAR", "Gujarat"}, {"DAHEJ", "Gujarat"},
+            {"INMUN", "Gujarat"}, {"INAMD", "Gujarat"},
+            {"TUGHLAKABAD", "Delhi"}, {"IGI", "Delhi"}, {"PATPARGANJ", "Delhi"},
+            {"DELHI", "Delhi"}, {"INDEL", "Delhi"}, {"INTKD", "Delhi"},
+            {"FARIDABAD", "Haryana"}, {"GURGAON", "Haryana"}, {"GURUGRAM", "Haryana"},
+            {"GARHI HARSARU", "Haryana"}, {"SONIPAT", "Haryana"}, {"PANIPAT", "Haryana"},
+            {"DADRI", "Uttar Pradesh"}, {"NOIDA", "Uttar Pradesh"}, {"KANPUR", "Uttar Pradesh"},
+            {"LUCKNOW", "Uttar Pradesh"}, {"MORADABAD", "Uttar Pradesh"}, {"LONI", "Uttar Pradesh"},
+            {"CHENNAI", "Tamil Nadu"}, {"ENNORE", "Tamil Nadu"}, {"TUTICORIN", "Tamil Nadu"},
+            {"KATTUPALLI", "Tamil Nadu"}, {"COIMBATORE", "Tamil Nadu"}, {"TIRUPUR", "Tamil Nadu"},
+            {"INMAA", "Tamil Nadu"}, {"INTUT", "Tamil Nadu"},
+            {"KRISHNAPATNAM", "Andhra Pradesh"}, {"VIZAG", "Andhra Pradesh"},
+            {"VISAKHAPATNAM", "Andhra Pradesh"}, {"KAKINADA", "Andhra Pradesh"},
+            {"GANGAVARAM", "Andhra Pradesh"}, {"INVTZ", "Andhra Pradesh"},
+            {"HYDERABAD", "Telangana"}, {"SANATHNAGAR", "Telangana"}, {"INHYD", "Telangana"},
+            {"BENGALURU", "Karnataka"}, {"BANGALORE", "Karnataka"}, {"WHITEFIELD", "Karnataka"},
+            {"MANGALORE", "Karnataka"}, {"MANGALURU", "Karnataka"}, {"INBLR", "Karnataka"},
+            {"KOLKATA", "West Bengal"}, {"HALDIA", "West Bengal"}, {"CALCUTTA", "West Bengal"}, {"INCCU", "West Bengal"},
+            {"COCHIN", "Kerala"}, {"KOCHI", "Kerala"}, {"VALLARPADAM", "Kerala"},
+            {"TRIVANDRUM", "Kerala"}, {"CALICUT", "Kerala"},
+            {"PITHAMPUR", "Madhya Pradesh"}, {"INDORE", "Madhya Pradesh"}, {"MANDIDEEP", "Madhya Pradesh"},
+            {"LUDHIANA", "Punjab"}, {"SAHNEWAL", "Punjab"}, {"AMRITSAR", "Punjab"},
+            {"CHANDIGARH", "Chandigarh"}, {"BADDI", "Himachal Pradesh"},
+            {"JAIPUR", "Rajasthan"}, {"JODHPUR", "Rajasthan"}, {"KOTA", "Rajasthan"}, {"BHIWADI", "Rajasthan"},
+            {"PARADIP", "Odisha"}, {"DHAMRA", "Odisha"}, {"BHUBANESWAR", "Odisha"},
+            {"MORMUGAO", "Goa"}, {"GOA", "Goa"}, {"PANJIM", "Goa"}
+    };
+
+    public static String extractIndianState(String addr) {
+        return extractIndianState(addr, null);
+    }
+
+    public static String extractIndianState(String addr, String indianPort) {
+        if (addr != null && !addr.isBlank()) {
+            String upper = (addr.length() > 1024 ? addr.substring(0, 1024) : addr).toUpperCase(Locale.ROOT);
+
+            for (String[] pair : STATE_KEYWORDS) {
+                if (containsWholePhrase(upper, pair[0])) {
+                    return pair[1];
+                }
+            }
+            for (String[] pair : EXTRA_PHARMA_HUBS) {
+                if (containsWholePhrase(upper, pair[0])) {
+                    return pair[1];
+                }
+            }
+
+            java.util.regex.Matcher pm = PIN_CODE_RE.matcher(upper);
+            while (pm.find()) {
+                int prefix3 = Integer.parseInt(pm.group(1));
+                String mapped3 = stateFromPinPrefix3(prefix3);
+                if (mapped3 != null) {
+                    return mapped3;
+                }
+                int prefix2 = prefix3 / 10;
+                String mapped2 = stateFromPinPrefix(prefix2);
+                if (mapped2 != null) {
+                    return mapped2;
+                }
             }
         }
 
-        int runStart = -1;
-        for (int i = 0; i <= upper.length(); i++) {
-            char c = i < upper.length() ? upper.charAt(i) : 0;
-            boolean isDigit = c >= '0' && c <= '9';
-            if (isDigit) {
-                if (runStart == -1) {
-                    runStart = i;
+        if (indianPort != null && !indianPort.isBlank()) {
+            String upperPort = indianPort.toUpperCase(Locale.ROOT);
+            for (String[] pair : PORT_STATE_KEYWORDS) {
+                if (upperPort.contains(pair[0])) {
+                    return pair[1];
                 }
-            } else if (runStart != -1) {
-                int len = i - runStart;
-                if (len == 6) {
-                    int prefix2 = Integer.parseInt(upper.substring(runStart, runStart + 2));
-                    String mapped = stateFromPinPrefix(prefix2);
-                    if (mapped != null) {
-                        return mapped;
-                    }
-                }
-                runStart = -1;
             }
         }
 
         return "State unknown";
+    }
+
+    private static String stateFromPinPrefix3(int prefix3) {
+        if (prefix3 == 403) return "Goa";
+        if (prefix3 == 605) return "Puducherry";
+        if (prefix3 == 396) return "Dadra & Nagar Haveli and Daman & Diu";
+        if ((prefix3 >= 814 && prefix3 <= 816) || (prefix3 >= 825 && prefix3 <= 829) || (prefix3 >= 831 && prefix3 <= 835)) {
+            return "Jharkhand";
+        }
+        return null;
     }
 
     private static boolean isWordChar(char c) {

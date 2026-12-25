@@ -13,6 +13,8 @@ import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState } from '@/components/ui/EmptyState'
+import { AccessRestrictedState } from '@/components/ui/AccessRestrictedState'
+import { QueryProgressBar } from '@/components/ui/QueryProgressBar'
 
 const TIME_GRAINS: { value: TimeGrain; label: string }[] = [
   { value: 'day', label: 'Day' },
@@ -33,7 +35,8 @@ export function OverviewView() {
   const setQuery = useAtlasStore((s) => s.setQuery)
   const setView = useAtlasStore((s) => s.setView)
 
-  const { data, loading, error } = useOverviewQuery(overviewGrain)
+  const { data, loading, isFetching, error, restricted } = useOverviewQuery(overviewGrain)
+  const resetQuery = useAtlasStore((s) => s.resetQuery)
   const isDark = useResolvedDark()
   const fmt = useFormatters()
   const palette = React.useMemo(() => getChartPalette(isDark), [isDark])
@@ -68,6 +71,29 @@ export function OverviewView() {
       deltaInr,
     }
   }, [data])
+
+
+  const byModeOption = React.useMemo<EChartsCoreOption | null>(() => {
+    if (!data || !data.byMode || data.byMode.length === 0) return null
+    return {
+      tooltip: { trigger: 'item', formatter: '{b}: {d}%' },
+      legend: { bottom: 0, textStyle: { color: palette.muted, fontSize: 11 } },
+      series: [
+        {
+          name: 'Transport Mode',
+          type: 'pie',
+          radius: ['46%', '72%'],
+          center: ['50%', '44%'],
+          itemStyle: { borderRadius: 6, borderColor: palette.tooltipBg, borderWidth: 2 },
+          label: { show: false },
+          data: data.byMode.map((m) => ({
+            name: m.name || 'OTHER',
+            value: Number(m.totalInr || m.rows || 0),
+          })),
+        },
+      ],
+    }
+  }, [data, palette])
 
   const timelineOption = React.useMemo<EChartsCoreOption | null>(() => {
     if (!data || data.timeline.length === 0) return null
@@ -249,6 +275,9 @@ export function OverviewView() {
     }
   }, [data, palette])
 
+  if (restricted) {
+    return <AccessRestrictedState message={error} onReset={resetQuery} />
+  }
   if (error) {
     return (
       <div className="rounded-xl border border-danger/30 bg-danger-soft px-4 py-3 text-xs text-danger">
@@ -469,6 +498,17 @@ export function OverviewView() {
           </CardContent>
         </Card>
       </div>
+      {byModeOption && (
+        <Card className="p-4">
+          <div className="mb-2 flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-semibold text-ink">Transport Mode Mix</h3>
+              <p className="text-xs text-ink-muted">Share of trade value across Air, Sea, and Inland ports</p>
+            </div>
+          </div>
+          <EChartsCanvas option={byModeOption} height={240} />
+        </Card>
+      )}
     </div>
   )
 }

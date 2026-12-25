@@ -5,6 +5,7 @@ import com.sarvbiolabs.atlas.ingest.WorkbookIngestService;
 import com.sarvbiolabs.atlas.model.Permission;
 import com.sarvbiolabs.atlas.model.UserRecord;
 import com.sarvbiolabs.atlas.model.WorkbookRecord;
+import com.sarvbiolabs.atlas.query.DuckDbQueryService;
 import com.sarvbiolabs.atlas.repository.WorkbookRepository;
 import com.sarvbiolabs.atlas.security.AtlasUserPrincipal;
 import com.sarvbiolabs.atlas.service.AuditService;
@@ -39,6 +40,7 @@ public class WorkbookController {
 
     private final WorkbookRepository workbookRepository;
     private final WorkbookIngestService ingestService;
+    private final DuckDbQueryService queryService;
     private final FeatureFlagService featureFlagService;
     private final UserManagementService userManagementService;
     private final AuditService auditService;
@@ -46,12 +48,14 @@ public class WorkbookController {
     public WorkbookController(
             WorkbookRepository workbookRepository,
             WorkbookIngestService ingestService,
+            DuckDbQueryService queryService,
             FeatureFlagService featureFlagService,
             UserManagementService userManagementService,
             AuditService auditService
     ) {
         this.workbookRepository = workbookRepository;
         this.ingestService = ingestService;
+        this.queryService = queryService;
         this.featureFlagService = featureFlagService;
         this.userManagementService = userManagementService;
         this.auditService = auditService;
@@ -67,6 +71,12 @@ public class WorkbookController {
             out.add(ingestService.toWorkbookDto(wb, ingestService.canDelete(wb, freshUser)));
         }
         return out;
+    }
+
+    @GetMapping("/limits")
+    public Map<String, Object> getUploadLimits(@AuthenticationPrincipal AtlasUserPrincipal actor) {
+        userManagementService.assertPermission(actor, Permission.VIEW_WORKBENCH);
+        return ingestService.getUploadLimits();
     }
 
     @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -110,6 +120,7 @@ public class WorkbookController {
                 .orElseThrow(() -> AtlasException.notFound("Workbook not found: " + id));
 
         workbookRepository.updateActive(id, body.active());
+        queryService.invalidateCache();
         auditService.log(
                 actor,
                 "WORKBOOK_TOGGLED",

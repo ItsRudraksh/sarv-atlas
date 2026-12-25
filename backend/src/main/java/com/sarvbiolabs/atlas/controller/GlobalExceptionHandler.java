@@ -24,18 +24,19 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(AtlasException.class)
     public ResponseEntity<Map<String, Object>> handleAtlasException(AtlasException ex) {
-        return buildResponse(ex.getStatus(), ex.getErrorCode(), ex.getMessage());
+        boolean restricted = "RESTRICTED_COMPANY_DATA".equals(ex.getErrorCode());
+        return buildResponse(ex.getStatus(), ex.getErrorCode(), ex.getMessage(), restricted);
     }
 
     @ExceptionHandler(AuthenticationException.class)
     public ResponseEntity<Map<String, Object>> handleAuthenticationException(AuthenticationException ex) {
-        return buildResponse(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Invalid credentials or session expired");
+        return buildResponse(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Invalid credentials or session expired", false);
     }
 
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<Map<String, Object>> handleAccessDeniedException(AccessDeniedException ex) {
         String msg = (ex.getMessage() != null && !ex.getMessage().isBlank()) ? ex.getMessage() : "Access denied";
-        return buildResponse(HttpStatus.FORBIDDEN, "FORBIDDEN", msg);
+        return buildResponse(HttpStatus.FORBIDDEN, "FORBIDDEN", msg, false);
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -46,7 +47,7 @@ public class GlobalExceptionHandler {
         if (details.isBlank()) {
             details = "Request validation failed";
         }
-        return buildResponse(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", details);
+        return buildResponse(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", details, false);
     }
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)
@@ -54,14 +55,15 @@ public class GlobalExceptionHandler {
         return buildResponse(
                 HttpStatus.PAYLOAD_TOO_LARGE,
                 "PAYLOAD_TOO_LARGE",
-                "Uploaded file exceeds the maximum allowed size of 250 MB"
+                "Uploaded file exceeds the maximum allowed size of 250 MB",
+                false
         );
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<Map<String, Object>> handleIllegalArgument(IllegalArgumentException ex) {
         String msg = (ex.getMessage() != null && !ex.getMessage().isBlank()) ? ex.getMessage() : "Invalid request argument";
-        return buildResponse(HttpStatus.BAD_REQUEST, "BAD_REQUEST", msg);
+        return buildResponse(HttpStatus.BAD_REQUEST, "BAD_REQUEST", msg, false);
     }
 
     @ExceptionHandler(Exception.class)
@@ -70,7 +72,8 @@ public class GlobalExceptionHandler {
         return buildResponse(
                 HttpStatus.INTERNAL_SERVER_ERROR,
                 "INTERNAL_ERROR",
-                "An unexpected server error occurred"
+                "An unexpected server error occurred",
+                false
         );
     }
 
@@ -78,11 +81,19 @@ public class GlobalExceptionHandler {
         return fe.getField() + ": " + (fe.getDefaultMessage() != null ? fe.getDefaultMessage() : "invalid");
     }
 
-    private ResponseEntity<Map<String, Object>> buildResponse(HttpStatus status, String error, String message) {
+    private ResponseEntity<Map<String, Object>> buildResponse(
+            HttpStatus status,
+            String error,
+            String message,
+            boolean restricted
+    ) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("error", error);
         body.put("message", message);
         body.put("status", status.value());
+        if (restricted) {
+            body.put("restricted", true);
+        }
         return ResponseEntity.status(status).body(body);
     }
 }

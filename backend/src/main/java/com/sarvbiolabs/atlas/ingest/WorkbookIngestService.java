@@ -8,6 +8,7 @@ import com.sarvbiolabs.atlas.model.Permission;
 import com.sarvbiolabs.atlas.model.UserRecord;
 import com.sarvbiolabs.atlas.model.UserRole;
 import com.sarvbiolabs.atlas.model.WorkbookRecord;
+import com.sarvbiolabs.atlas.query.DuckDbQueryService;
 import com.sarvbiolabs.atlas.repository.WorkbookRepository;
 import com.sarvbiolabs.atlas.security.AtlasUserPrincipal;
 import com.sarvbiolabs.atlas.service.AuditService;
@@ -100,6 +101,7 @@ public class WorkbookIngestService {
 
     private final AtlasProperties atlasProperties;
     private final WorkbookRepository workbookRepository;
+    private final DuckDbQueryService queryService;
     private final UserManagementService userManagementService;
     private final AuditService auditService;
     private final ObjectMapper objectMapper;
@@ -110,15 +112,31 @@ public class WorkbookIngestService {
     public WorkbookIngestService(
             AtlasProperties atlasProperties,
             WorkbookRepository workbookRepository,
+            DuckDbQueryService queryService,
             UserManagementService userManagementService,
             AuditService auditService,
             ObjectMapper objectMapper
     ) {
         this.atlasProperties = atlasProperties;
         this.workbookRepository = workbookRepository;
+        this.queryService = queryService;
         this.userManagementService = userManagementService;
         this.auditService = auditService;
         this.objectMapper = objectMapper;
+    }
+
+    public Map<String, Object> getUploadLimits() {
+        AtlasProperties.Upload u = atlasProperties.getUpload();
+        int currentCount = workbookRepository.findAll().size();
+        int maxTotal = Math.max(1, u.getMaxTotalWorkbooks());
+        Map<String, Object> limits = new LinkedHashMap<>();
+        limits.put("maxFileSizeBytes", u.getMaxFileSizeBytes());
+        limits.put("allowedExtensions", u.getAllowedExtensions());
+        limits.put("maxBatchFiles", u.getMaxBatchFiles());
+        limits.put("maxTotalWorkbooks", maxTotal);
+        limits.put("currentWorkbookCount", currentCount);
+        limits.put("remainingSlots", Math.max(0, maxTotal - currentCount));
+        return limits;
     }
 
     public String startAsyncIngest(MultipartFile file, AtlasUserPrincipal uploader, String clientIp) {
@@ -208,6 +226,7 @@ public class WorkbookIngestService {
             deleteQuietly(Path.of(existing.parquetPath()));
         }
         workbookRepository.deleteById(id);
+        queryService.invalidateCache();
 
         Map<String, Object> details = new LinkedHashMap<>();
         details.put("filename", existing.originalFilename());
@@ -252,11 +271,22 @@ public class WorkbookIngestService {
         if (file == null || !Files.exists(file)) {
             throw AtlasException.badRequest("Workbook file does not exist");
         }
+        AtlasProperties.Upload uploadCfg = atlasProperties.getUpload();
         String lowerName = originalFilename.toLowerCase(Locale.ROOT);
-        boolean isXlsx = lowerName.endsWith(".xlsx");
+        boolean isAllowedExt = uploadCfg.getAllowedExtensions().stream()
+                .anyMatch(ext -> lowerName.endsWith(ext.toLowerCase(Locale.ROOT)));
+        boolean isXlsx = lowerName.endsWith(".xlsx") || lowerName.endsWith(".xlsm");
         boolean isCsv = lowerName.endsWith(".csv");
-        if (!isXlsx && !isCsv) {
-            throw AtlasException.badRequest("Only .xlsx and .csv trade workbooks are supported");
+        if (!isAllowedExt || (!isXlsx && !isCsv)) {
+            throw AtlasException.badRequest(
+                    "Unsupported file type. Allowed formats: " + String.join(", ", uploadCfg.getAllowedExtensions()));
+        }
+
+        int currentCount = workbookRepository.findAll().size();
+        if (currentCount >= uploadCfg.getMaxTotalWorkbooks()) {
+            throw AtlasException.badRequest(
+                    "Workbook library limit reached (" + uploadCfg.getMaxTotalWorkbooks()
+                            + " workbooks). Delete an existing workbook before uploading more.");
         }
 
         try {
@@ -264,9 +294,12 @@ public class WorkbookIngestService {
             if (sizeBytes <= 0) {
                 throw AtlasException.badRequest("Uploaded file is empty");
             }
-            if (sizeBytes > MAX_UPLOAD_BYTES) {
-                throw AtlasException.badRequest("Uploaded file exceeds 250 MB limit");
+            long maxBytes = uploadCfg.getMaxFileSizeBytes();
+            if (sizeBytes > maxBytes) {
+                long maxMb = Math.max(1L, maxBytes / (1024L * 1024L));
+                throw AtlasException.payloadTooLarge("Uploaded file exceeds the " + maxMb + " MB limit");
             }
+            verifyMagicBytes(file, isXlsx, isCsv);
 
             if (job != null) {
                 job.emitProgress("Hashing", 20, "Computing SHA-256 integrity fingerprint...");
@@ -330,6 +363,7 @@ public class WorkbookIngestService {
                     Instant.now()
             );
             workbookRepository.insert(record);
+            queryService.invalidateCache();
 
             Map<String, Object> auditDetails = new LinkedHashMap<>();
             auditDetails.put("filename", originalFilename);
@@ -581,13 +615,13 @@ public class WorkbookIngestService {
         String importerCanon = CanonicalSchema.canonicalizeParty(importerRaw);
         String exporterAddr = CanonicalSchema.cleanStr(col(vals, normIdx, "exporter address & state", "exporter address"));
         String importerAddr = CanonicalSchema.cleanStr(col(vals, normIdx, "importer address"));
-        String indianAddr = "EXPORT".equals(direction) ? exporterAddr : importerAddr;
-        String exporterState = CanonicalSchema.extractIndianState(indianAddr);
-        boolean isWithheldBuyer = "EXPORT".equals(direction) && CanonicalSchema.isWithheldBuyer(importerRaw);
-
         String partnerCountry = CanonicalSchema.cleanStr(col(vals, normIdx, "foreign country", "origin country")).toUpperCase(Locale.ROOT);
         String region = CanonicalSchema.cleanStr(col(vals, normIdx, "region")).toUpperCase(Locale.ROOT);
         String indianPort = CanonicalSchema.cleanStr(col(vals, normIdx, "indian port", "party", "port of loading")).toUpperCase(Locale.ROOT);
+
+        String indianAddr = "EXPORT".equals(direction) ? exporterAddr : importerAddr;
+        String exporterState = CanonicalSchema.extractIndianState(indianAddr, indianPort);
+        boolean isWithheldBuyer = "EXPORT".equals(direction) && CanonicalSchema.isWithheldBuyer(importerRaw);
         String foreignPort = CanonicalSchema.cleanStr(col(vals, normIdx, "foreign port")).toUpperCase(Locale.ROOT);
         String mode = CanonicalSchema.cleanStr(col(vals, normIdx, "mode")).toUpperCase(Locale.ROOT);
 
@@ -689,8 +723,9 @@ public class WorkbookIngestService {
         String parquetSqlPath = escapeSqlPath(parquetPath);
         String sql = "COPY (SELECT * FROM read_csv('" + csvSqlPath
                 + "', auto_detect=false, header=true, delim=',', quote='\"', escape='\"', new_line='\\n', columns="
-                + DUCKDB_CSV_COLUMNS + ", nullstr='', strict_mode=false, ignore_errors=false)) TO '"
-                + parquetSqlPath + "' (FORMAT PARQUET, COMPRESSION ZSTD)";
+                + DUCKDB_CSV_COLUMNS + ", nullstr='', strict_mode=false, ignore_errors=false) "
+                + "ORDER BY direction, ym, partner_country, exporter_canon, hs_code) TO '"
+                + parquetSqlPath + "' (FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 100000)";
 
         try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
              Statement st = conn.createStatement()) {
@@ -837,12 +872,52 @@ public class WorkbookIngestService {
         if (file == null || file.isEmpty()) {
             throw AtlasException.badRequest("Workbook file is required");
         }
-        if (file.getSize() > MAX_UPLOAD_BYTES) {
-            throw AtlasException.badRequest("Uploaded file exceeds maximum allowed size of 250 MB");
+        AtlasProperties.Upload uploadCfg = atlasProperties.getUpload();
+        long maxBytes = uploadCfg.getMaxFileSizeBytes();
+        if (file.getSize() > maxBytes) {
+            long maxMb = Math.max(1L, maxBytes / (1024L * 1024L));
+            throw AtlasException.payloadTooLarge("Uploaded file exceeds maximum allowed size of " + maxMb + " MB");
         }
         String name = sanitizeFilename(file.getOriginalFilename()).toLowerCase(Locale.ROOT);
-        if (!name.endsWith(".xlsx") && !name.endsWith(".csv")) {
-            throw AtlasException.badRequest("Only .xlsx and .csv files are supported");
+        boolean allowed = uploadCfg.getAllowedExtensions().stream()
+                .anyMatch(ext -> name.endsWith(ext.toLowerCase(Locale.ROOT)));
+        if (!allowed) {
+            throw AtlasException.badRequest(
+                    "Unsupported file type. Allowed formats: " + String.join(", ", uploadCfg.getAllowedExtensions()));
+        }
+        int currentCount = workbookRepository.findAll().size();
+        if (currentCount >= uploadCfg.getMaxTotalWorkbooks()) {
+            throw AtlasException.badRequest(
+                    "Workbook library limit reached (" + uploadCfg.getMaxTotalWorkbooks()
+                            + " workbooks). Delete an existing workbook before uploading more.");
+        }
+    }
+
+    private void verifyMagicBytes(Path file, boolean isXlsx, boolean isCsv) throws IOException {
+        byte[] header = new byte[8];
+        int read;
+        try (InputStream is = Files.newInputStream(file)) {
+            read = is.read(header);
+        }
+        if (read < 2) {
+            throw AtlasException.badRequest("Uploaded file appears empty or corrupted");
+        }
+        if (isXlsx) {
+            boolean isZip = read >= 4
+                    && header[0] == 0x50 && header[1] == 0x4B
+                    && (header[2] == 0x03 || header[2] == 0x05 || header[2] == 0x07)
+                    && (header[3] == 0x04 || header[3] == 0x06 || header[3] == 0x08);
+            if (!isZip) {
+                throw AtlasException.badRequest("Invalid Excel workbook: file signature does not match .xlsx/.xlsm format");
+            }
+        } else if (isCsv) {
+            boolean isBinary = (header[0] == 0x50 && header[1] == 0x4B) // ZIP
+                    || (header[0] == 0x4D && header[1] == 0x5A)         // PE/EXE
+                    || (read >= 4 && header[0] == 0x7F && header[1] == 0x45 && header[2] == 0x4C && header[3] == 0x46) // ELF
+                    || (read >= 4 && header[0] == 0x25 && header[1] == 0x50 && header[2] == 0x44 && header[3] == 0x46); // PDF
+            if (isBinary) {
+                throw AtlasException.badRequest("Invalid CSV file: binary file signature detected");
+            }
         }
     }
 
@@ -850,7 +925,8 @@ public class WorkbookIngestService {
         try {
             Path tmpDir = Path.of(atlasProperties.getStorage().getDir()).toAbsolutePath().normalize().resolve("tmp");
             Files.createDirectories(tmpDir);
-            String ext = originalFilename.toLowerCase(Locale.ROOT).endsWith(".csv") ? ".csv" : ".xlsx";
+            String lower = originalFilename.toLowerCase(Locale.ROOT);
+            String ext = lower.endsWith(".csv") ? ".csv" : (lower.endsWith(".xlsm") ? ".xlsm" : ".xlsx");
             Path staged = tmpDir.resolve("upload-" + UUID.randomUUID() + ext);
             file.transferTo(staged);
             return staged;

@@ -58,6 +58,12 @@ export function CommandPalette() {
   const canManageUsers = isAdminRole(user)
   const canManageFeatures = isSuperAdmin(user)
   const setCurrencyMode = useAtlasStore((s) => s.setCurrencyMode)
+  const exportDirectoryCsv = useAtlasStore((s) => s.exportDirectoryCsv)
+  const exportServerXlsx = useAtlasStore((s) => s.exportServerXlsx)
+  const generateExecutiveReport = useAtlasStore((s) => s.generateExecutiveReport)
+  const visiblePresets = QUICK_SEARCH_PRESETS.filter(
+    (term) => flags.ownCompanyData || !term.toLowerCase().includes('sarv'),
+  )
   const lock = useAtlasStore((s) => s.lock)
 
   const run = (fn: () => void) => {
@@ -78,7 +84,7 @@ export function CommandPalette() {
     >
       <Command label="Atlas Command Palette">
         <CommandInput placeholder="Jump to view, search molecule or company, switch theme..." />
-        <CommandList className="max-h-[60vh]">
+        <CommandList className="max-h-[min(65dvh,520px)]">
           <CommandEmpty>No matching commands.</CommandEmpty>
 
           <CommandGroup heading="Views">
@@ -121,7 +127,7 @@ export function CommandPalette() {
           <CommandSeparator />
 
           <CommandGroup heading="Quick Search Presets">
-            {QUICK_SEARCH_PRESETS.map((term) => (
+            {visiblePresets.map((term) => (
               <CommandItem
                 key={term}
                 onSelect={() =>
@@ -168,6 +174,36 @@ export function CommandPalette() {
           </CommandGroup>
 
           <CommandSeparator />
+
+          {flags.exports && (
+            <>
+              <CommandGroup heading="1-Click Intelligence Exports">
+                <CommandItem onSelect={() => run(() => void exportDirectoryCsv('supplier'))}>
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Export Exporter-wise Breakdown (.csv)</span>
+                </CommandItem>
+                <CommandItem onSelect={() => run(() => void exportDirectoryCsv('buyer'))}>
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Export Importer-wise Breakdown (.csv)</span>
+                </CommandItem>
+                <CommandItem onSelect={() => run(() => void exportDirectoryCsv('country'))}>
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Export Country-wise Breakdown (.csv)</span>
+                </CommandItem>
+                <CommandItem onSelect={() => run(() => void exportServerXlsx())}>
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Export Clean Filtered Shipments (.xlsx)</span>
+                </CommandItem>
+                {flags.reportStudio && (
+                  <CommandItem onSelect={() => run(() => void generateExecutiveReport('pdf'))}>
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Generate Executive Brief (.pdf)</span>
+                  </CommandItem>
+                )}
+              </CommandGroup>
+              <CommandSeparator />
+            </>
+          )}
 
           <CommandGroup heading="Actions & Drawers">
             {flags.upload && (

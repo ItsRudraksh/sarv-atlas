@@ -31,6 +31,7 @@ export interface ExportSlice {
   exportDirectoryCsv: (level?: 'country' | 'buyer' | 'supplier') => Promise<void>
   exportPivotCsv: () => Promise<void>
   exportServerXlsx: (customTitle?: string) => Promise<void>
+  exportQuickPack: (preset: 'exporter' | 'importer' | 'country' | 'molecule' | 'shipments') => Promise<void>
   generateExecutiveReport: (
     format: ExecutiveReportFormat,
     customTitle?: string,
@@ -69,6 +70,35 @@ export const createExportSlice: StateCreator<AtlasStore, [], [], ExportSlice> = 
         spec: get().pivotSpec,
       })
       triggerBlobDownload(blob, `atlas-pivot-${dateStamp()}.csv`)
+    } finally {
+      set({ exporting: false })
+    }
+  },
+
+  exportQuickPack: async (preset) => {
+    set({ exporting: true })
+    try {
+      const q = get().query
+      if (preset === 'exporter') {
+        const blob = await atlasApi.exportCsvBlob({ kind: 'directory', query: q, level: 'supplier' })
+        triggerBlobDownload(blob, `SarvAtlas-Exporters-${dateStamp()}.csv`)
+      } else if (preset === 'importer') {
+        const blob = await atlasApi.exportCsvBlob({ kind: 'directory', query: q, level: 'buyer' })
+        triggerBlobDownload(blob, `SarvAtlas-Importers-${dateStamp()}.csv`)
+      } else if (preset === 'country') {
+        const blob = await atlasApi.exportCsvBlob({ kind: 'directory', query: q, level: 'country' })
+        triggerBlobDownload(blob, `SarvAtlas-Countries-${dateStamp()}.csv`)
+      } else if (preset === 'molecule') {
+        const blob = await atlasApi.exportCsvBlob({
+          kind: 'pivot',
+          query: q,
+          spec: { groupBy: ['productDesc', 'partnerCountry'], grain: 'month', sortBy: 'totalInr', desc: true, limit: 300 },
+        })
+        triggerBlobDownload(blob, `SarvAtlas-Molecule-Pricing-${dateStamp()}.csv`)
+      } else {
+        const blob = await atlasApi.exportXlsxBlob({ query: q })
+        triggerBlobDownload(blob, `SarvAtlas-Clean-Shipments-${dateStamp()}.xlsx`)
+      }
     } finally {
       set({ exporting: false })
     }

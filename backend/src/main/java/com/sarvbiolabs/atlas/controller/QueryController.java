@@ -48,9 +48,10 @@ public class QueryController {
             @RequestBody(required = false) Map<String, Object> body
     ) {
         userManagementService.assertPermission(actor, Permission.VIEW_WORKBENCH);
+        boolean canViewOwnCompany = userManagementService.canViewOwnCompanyData(actor);
         Map<String, Object> query = extractQuery(body);
         String grain = body != null && body.get("grain") != null ? String.valueOf(body.get("grain")) : "month";
-        return queryService.queryOverview(query, grain);
+        return queryService.queryOverview(query, grain, canViewOwnCompany);
     }
 
     @PostMapping("/query/directory")
@@ -59,9 +60,10 @@ public class QueryController {
             @RequestBody(required = false) Map<String, Object> body
     ) {
         userManagementService.assertPermission(actor, Permission.VIEW_WORKBENCH);
+        boolean canViewOwnCompany = userManagementService.canViewOwnCompanyData(actor);
         Map<String, Object> query = extractQuery(body);
         String level = body != null && body.get("level") != null ? String.valueOf(body.get("level")) : null;
-        return queryService.queryDirectory(query, level);
+        return queryService.queryDirectory(query, level, canViewOwnCompany);
     }
 
     @PostMapping("/query/network")
@@ -70,9 +72,10 @@ public class QueryController {
             @RequestBody(required = false) Map<String, Object> body
     ) {
         userManagementService.assertPermission(actor, Permission.VIEW_WORKBENCH);
+        boolean canViewOwnCompany = userManagementService.canViewOwnCompanyData(actor);
         Map<String, Object> query = extractQuery(body);
         String mode = body != null && body.get("mode") != null ? String.valueOf(body.get("mode")) : "companies";
-        return queryService.queryNetwork(query, mode);
+        return queryService.queryNetwork(query, mode, canViewOwnCompany);
     }
 
     @PostMapping("/query/explorer")
@@ -81,12 +84,13 @@ public class QueryController {
             @RequestBody(required = false) Map<String, Object> body
     ) {
         userManagementService.assertPermission(actor, Permission.VIEW_WORKBENCH);
+        boolean canViewOwnCompany = userManagementService.canViewOwnCompanyData(actor);
         Map<String, Object> query = extractQuery(body);
         int offset = body != null && body.get("offset") instanceof Number n ? n.intValue() : 0;
         int limit = body != null && body.get("limit") instanceof Number n ? n.intValue() : 50;
         String sortField = body != null && body.get("sortField") != null ? String.valueOf(body.get("sortField")) : "date";
         boolean sortDesc = body == null || !(body.get("sortDesc") instanceof Boolean b) || b;
-        return queryService.queryExplorer(query, offset, limit, sortField, sortDesc);
+        return queryService.queryExplorer(query, offset, limit, sortField, sortDesc, canViewOwnCompany);
     }
 
     @PostMapping("/query/pivot")
@@ -97,11 +101,12 @@ public class QueryController {
     ) {
         featureFlagService.assertFeatureEnabled("allowPivot");
         userManagementService.assertPermission(actor, Permission.VIEW_WORKBENCH);
+        boolean canViewOwnCompany = userManagementService.canViewOwnCompanyData(actor);
         Map<String, Object> query = extractQuery(body);
         Map<String, Object> spec = body != null && body.get("spec") instanceof Map<?, ?> m
                 ? (Map<String, Object>) m
                 : null;
-        return queryService.queryPivot(query, spec);
+        return queryService.queryPivot(query, spec, canViewOwnCompany);
     }
 
     @PostMapping("/query/quality")
@@ -110,7 +115,8 @@ public class QueryController {
             @RequestBody(required = false) Map<String, Object> body
     ) {
         userManagementService.assertPermission(actor, Permission.VIEW_WORKBENCH);
-        return queryService.queryQuality(extractQuery(body));
+        boolean canViewOwnCompany = userManagementService.canViewOwnCompanyData(actor);
+        return queryService.queryQuality(extractQuery(body), canViewOwnCompany);
     }
 
     @PostMapping("/query/portfolio")
@@ -121,11 +127,12 @@ public class QueryController {
     ) {
         featureFlagService.assertFeatureEnabled("allowPortfolio");
         userManagementService.assertPermission(actor, Permission.VIEW_WORKBENCH);
+        boolean canViewOwnCompany = userManagementService.canViewOwnCompanyData(actor);
         Map<String, Object> query = extractQuery(body);
         List<Map<String, Object>> catalog = body != null && body.get("catalog") instanceof List<?> list
                 ? (List<Map<String, Object>>) list
                 : null;
-        return queryService.queryPortfolio(query, catalog);
+        return queryService.queryPortfolio(query, catalog, canViewOwnCompany);
     }
 
     @PostMapping("/query/competitors")
@@ -135,11 +142,12 @@ public class QueryController {
     ) {
         featureFlagService.assertFeatureEnabled("allowCompetitors");
         userManagementService.assertPermission(actor, Permission.VIEW_WORKBENCH);
+        boolean canViewOwnCompany = userManagementService.canViewOwnCompanyData(actor);
         Map<String, Object> query = extractQuery(body);
         List<String> competitorNames = body != null && body.get("competitorNames") instanceof List<?> list
                 ? list.stream().map(String::valueOf).toList()
                 : null;
-        return queryService.queryCompetitors(query, competitorNames);
+        return queryService.queryCompetitors(query, competitorNames, canViewOwnCompany);
     }
 
     @GetMapping("/query/row/{workbookId}/{rowIdx}")
@@ -149,7 +157,8 @@ public class QueryController {
             @PathVariable int rowIdx
     ) {
         userManagementService.assertPermission(actor, Permission.VIEW_WORKBENCH);
-        return queryService.queryRowDetail(workbookId, rowIdx);
+        boolean canViewOwnCompany = userManagementService.canViewOwnCompanyData(actor);
+        return queryService.queryRowDetail(workbookId, rowIdx, canViewOwnCompany);
     }
 
     @PostMapping("/export/csv")
@@ -161,12 +170,21 @@ public class QueryController {
     ) throws IOException {
         featureFlagService.assertFeatureEnabled("allowExports");
         userManagementService.assertPermission(actor, Permission.EXPORT_REPORTS);
+        boolean canViewOwnCompany = userManagementService.canViewOwnCompanyData(actor);
         Map<String, Object> query = extractQuery(body);
-        auditService.log(actor, "EXPORT_CSV", "export", "csv", Map.of(), AuthController.extractClientIp(request));
+        queryService.assertNotRestrictedSarvSearch(query, null, canViewOwnCompany);
+        auditService.log(
+                actor,
+                "EXPORT_CSV",
+                "export",
+                "csv",
+                Map.of("canViewOwnCompany", canViewOwnCompany),
+                AuthController.extractClientIp(request)
+        );
 
         response.setContentType("text/csv; charset=UTF-8");
         response.setHeader(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"atlas-trade-export.csv\"");
-        queryService.exportCsv(query, response.getOutputStream());
+        queryService.exportCsv(query, response.getOutputStream(), canViewOwnCompany);
     }
 
     @PostMapping("/export/xlsx")
@@ -178,12 +196,21 @@ public class QueryController {
     ) throws IOException {
         featureFlagService.assertFeatureEnabled("allowExports");
         userManagementService.assertPermission(actor, Permission.EXPORT_REPORTS);
+        boolean canViewOwnCompany = userManagementService.canViewOwnCompanyData(actor);
         Map<String, Object> query = extractQuery(body);
-        auditService.log(actor, "EXPORT_XLSX", "export", "xlsx", Map.of(), AuthController.extractClientIp(request));
+        queryService.assertNotRestrictedSarvSearch(query, null, canViewOwnCompany);
+        auditService.log(
+                actor,
+                "EXPORT_XLSX",
+                "export",
+                "xlsx",
+                Map.of("canViewOwnCompany", canViewOwnCompany),
+                AuthController.extractClientIp(request)
+        );
 
         response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
         response.setHeader(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"atlas-trade-export.xlsx\"");
-        queryService.exportXlsx(query, response.getOutputStream());
+        queryService.exportXlsx(query, response.getOutputStream(), canViewOwnCompany);
     }
 
     @SuppressWarnings("unchecked")

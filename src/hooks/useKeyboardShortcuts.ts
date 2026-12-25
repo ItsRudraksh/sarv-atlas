@@ -4,10 +4,12 @@ import type { AppView } from '@/types/atlas'
 
 const VIEW_BY_DIGIT: Record<string, AppView> = {
   '1': 'directory',
-  '2': 'explorer',
-  '3': 'overview',
-  '4': 'pivot',
-  '5': 'quality',
+  '2': 'portfolio',
+  '3': 'competitors',
+  '4': 'explorer',
+  '5': 'overview',
+  '6': 'pivot',
+  '7': 'quality',
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
